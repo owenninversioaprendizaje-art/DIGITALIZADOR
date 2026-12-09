@@ -1,0 +1,188 @@
+import shutil
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import pymupdf
+from openpyxl import Workbook, load_workbook
+
+from digitalizador.bitacora import firma
+from digitalizador.extraccion import Datos, extraer, interpretar
+from digitalizador.flujo import Configuracion, Flujo
+
+
+PORTADA = (
+    "Codigo de afiliado: 000042",
+    "Nombre y apellidos: Ana Maria Molina",
+    "Tipo de registro: Apertura",
+    "Fecha de registro: 05/12/2026",
+)
+
+
+def crear_pdf(ruta, textos=PORTADA, imagen=False):
+    with pymupdf.open() as documento:
+        portada = documento.new_page()
+        for fila, texto in enumerate(textos):
+            portada.insert_text((55, 80 + fila * 32), texto, fontsize=18)
+        documento.new_page().insert_text((55, 80), "Anexo del expediente")
+        if imagen:
+            pixmap = documento[0].get_pixmap(matrix=pymupdf.Matrix(2, 2))
+            with pymupdf.open() as escaneo:
+                pagina = escaneo.new_page()
+                pagina.insert_image(pagina.rect, pixmap=pixmap)
+                escaneo.insert_pdf(documento, from_page=1)
+                escaneo.save(ruta)
+        else:
+            documento.save(ruta)
+
+
+class FlujoTests(unittest.TestCase):
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal.cleanup)
+        raiz = Path(temporal.name)
+        self.config = Configuracion(raiz, (raiz / "escáner-a", raiz / "escáner-b"),
+                                    raiz / "expedientes", raiz / "control" / "bitacora.xlsx", espera=0)
+        self.flujo = Flujo(self.config)
+        self.addCleanup(lambda: self.flujo.close())
+
+    def escanear(self, nombre, textos=PORTADA, entrada=0):
+        ruta = self.config.entradas[entrada] / nombre
+        crear_pdf(ruta, textos)
+        return ruta
+
+    def procesar(self):
+        for _ in range(2):
+            self.flujo.proximo_excel = 0
+            self.flujo.tick()
+
+    def bitacora(self):
+        with self.config.excel.open("rb") as archivo:
+            libro = load_workbook(archivo)
+            try:
+                return list(libro.active.values)
+            finally:
+                libro.close()
+
+    def test_ambas_entradas_un_expediente_y_una_fila(self):
+        respaldo = self.escanear("apertura.pdf").read_bytes()
+        self.escanear("credito.pdf", (*PORTADA[:2], "Tipo de registro: Crédito", PORTADA[3]), entrada=1)
+        self.procesar()
+        self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"completado"})
+        afiliado = self.config.expedientes / "000042 - Ana Maria Molina"
+        self.assertEqual({ruta.name for ruta in afiliado.iterdir()}, {"apertura", "actualizacion", "creditos"})
+        self.assertEqual(next((afiliado / "apertura").iterdir()).read_bytes(), respaldo)
+        self.assertTrue(list((afiliado / "creditos").glob("*.pdf")))
+        self.assertEqual(self.bitacora(), [
+            ("Código de afiliado", "Nombre y apellidos"), ("000042", "Ana Maria Molina"),
+        ])
+        repetido = self.config.entradas[1] / "repetido.pdf"
+        repetido.write_bytes(respaldo)
+        self.procesar()
+        self.assertFalse(repetido.exists())
+        self.assertEqual(len(self.flujo.registros()), 2)
+
+    def test_revision_y_correccion(self):
+        self.escanear("incompleto.pdf", (*PORTADA[:2], "Fecha: 31/02/2026"))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        self.assertTrue(self.flujo.ruta_revision(fila["id"]).exists())
+        self.assertFalse(self.config.excel.exists())
+        with self.assertRaises(ValueError):
+            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "31/02/2026"))
+        self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "06/12/2026"))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "completado")
+        self.assertEqual(Path(fila["destino"]).parent.name, "actualizacion")
+
+    def test_pendiente_excel_se_recupera_al_reiniciar(self):
+        self.escanear("apertura.pdf")
+        self.config.excel.parent.mkdir()
+        bloqueo = self.config.excel.with_name("~$" + self.config.excel.name)
+        bloqueo.touch()
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "excel")
+        self.assertTrue(Path(fila["destino"]).is_file())
+        self.flujo.close()
+        self.flujo = Flujo(self.config)
+        bloqueo.unlink()
+        self.procesar()
+        self.assertEqual(self.flujo.registros()[0]["estado"], "completado")
+
+    def test_conflicto_de_nombre_en_mismo_ciclo(self):
+        self.escanear("ana.pdf")
+        self.escanear("otra.pdf", (PORTADA[0], "Nombre y apellidos: Otra Persona", *PORTADA[2:]), entrada=1)
+        self.procesar()
+        self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"revision", "completado"})
+        self.assertEqual(len(list(self.config.expedientes.iterdir())), 1)
+
+    def test_preserva_libro_existente(self):
+        libro = Workbook()
+        libro.active.append(["Nombre completo", "Otra columna", "Código"])
+        libro.active.append(["Persona Anterior", "=1+1", "000017"])
+        self.config.excel.parent.mkdir()
+        libro.save(self.config.excel)
+        libro.close()
+        self.escanear("apertura.pdf")
+        self.procesar()
+        self.assertEqual(self.bitacora()[1:], [
+            ("Persona Anterior", "=1+1", "000017"), ("Ana Maria Molina", None, "000042"),
+        ])
+
+    def test_pdf_invalido_conservado_al_retirar(self):
+        ruta = self.config.entradas[0] / "danado.pdf"
+        ruta.write_bytes(b"%PDF-1.7\n%%EOF\n")
+        self.flujo.recibir(ruta, firma(ruta))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        with self.assertRaisesRegex(ValueError, "Vuelva a escanear"):
+            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "apertura", "06/12/2026"))
+        self.flujo.descartar(fila["id"])
+        self.assertEqual(self.flujo.registros()[0]["estado"], "descartado")
+        self.assertTrue(self.flujo.ruta_revision(fila["id"]).exists())
+
+    @unittest.skipUnless(shutil.which("tesseract"), "Tesseract no está instalado")
+    def test_ocr_real_solo_portada(self):
+        ruta = self.config.raiz / "imagen.pdf"
+        crear_pdf(ruta, imagen=True)
+        lectura = extraer(ruta, "tesseract", "eng", 75)
+        self.assertEqual(lectura.fuente, "OCR")
+        self.assertEqual(lectura.observaciones, ())
+        self.assertEqual(lectura.datos, Datos("000042", "Ana Maria Molina", "apertura", "2026-12-05"))
+
+    def test_confianza_baja_y_fecha_ambigua(self):
+        portada = [(texto, 100) for texto in PORTADA]
+        portada[0] = (PORTADA[0], 60)
+        lectura = interpretar([*portada, ("Fecha de trámite: 14/12/2026", 95)], "OCR", 75)
+        self.assertIn("Lectura OCR de baja confianza en codigo.", lectura.observaciones)
+        self.assertIn("Se detectaron valores distintos para fecha.", lectura.observaciones)
+
+    def test_segunda_instancia_local(self):
+        with self.assertRaisesRegex(ValueError, "Ya hay una instancia"):
+            Flujo(self.config)
+
+    def test_piloto_pide_confirmar_portada_completa(self):
+        self.flujo.close()
+        self.flujo = Flujo(replace(self.config, aprobar_manualmente=True))
+        self.escanear("apertura.pdf")
+        self.procesar()
+        self.assertEqual(self.flujo.registros()[0]["estado"], "revision")
+        self.assertFalse(self.config.excel.exists())
+
+    def test_reintento_al_fallar_escritura(self):
+        self.escanear("apertura.pdf")
+        with patch("digitalizador.flujo.registrar", side_effect=PermissionError):
+            self.procesar()
+        self.assertEqual(self.flujo.registros()[0]["estado"], "excel")
+        self.procesar()
+        self.assertEqual(len(self.bitacora()), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

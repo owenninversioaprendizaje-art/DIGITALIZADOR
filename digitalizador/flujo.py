@@ -1,0 +1,274 @@
+import hashlib
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .bitacora import firma, registrar
+from .extraccion import CATEGORIAS, Datos, Lectura, abrir_pdf, extraer, normalizar, validar
+
+
+@dataclass(frozen=True)
+class Configuracion:
+    raiz: Path
+    entradas: tuple[Path, ...]
+    expedientes: Path
+    excel: Path
+    hoja: str | None = None
+    tesseract: str = "tesseract"
+    idioma: str = "spa"
+    umbral: float = 75
+    espera: float = 5
+    aprobar_manualmente: bool = False
+
+
+def huella(ruta: Path) -> str:
+    with ruta.open("rb") as documento:
+        return hashlib.file_digest(documento, "sha256").hexdigest()
+
+
+def publicar(temporal: Path, destino: Path):
+    os.replace(temporal, destino)
+    if os.name != "nt":
+        descriptor = os.open(destino.parent, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def copiar(origen: Path, carpeta: Path) -> Path:
+    temporal = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=carpeta, suffix=".part", delete=False) as salida:
+            temporal = Path(salida.name)
+            with origen.open("rb") as entrada:
+                shutil.copyfileobj(entrada, salida)
+            salida.flush()
+            os.fsync(salida.fileno())
+        return temporal
+    except BaseException:
+        if temporal:
+            temporal.unlink(missing_ok=True)
+        raise
+
+
+class Flujo:
+    def __init__(self, config: Configuracion):
+        self.config = config
+        self.revision = config.raiz / "revision"
+        self.observados = {}
+        self.aviso = ""
+        self.proximo_excel = 0
+        config.raiz.mkdir(parents=True, exist_ok=True)
+        self.bloqueo = sqlite3.connect(config.raiz / "instancia.sqlite3", timeout=0)
+        try:
+            self.bloqueo.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            self.bloqueo.close()
+            raise ValueError("Ya hay una instancia usando esta carpeta de trabajo.") from None
+        try:
+            for carpeta in (*config.entradas, self.revision, config.expedientes):
+                carpeta.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(config.raiz / "control.sqlite3")
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("""
+                CREATE TABLE IF NOT EXISTS registros (
+                    id TEXT PRIMARY KEY, archivo TEXT NOT NULL,
+                    estado TEXT NOT NULL DEFAULT 'recibido', codigo TEXT NOT NULL DEFAULT '',
+                    nombre TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL DEFAULT '',
+                    fecha TEXT NOT NULL DEFAULT '', fuente TEXT NOT NULL DEFAULT '',
+                    observacion TEXT NOT NULL DEFAULT '', destino TEXT NOT NULL DEFAULT ''
+                )
+            """)
+        except BaseException:
+            self.bloqueo.close()
+            raise
+
+    def close(self):
+        self.db.close()
+        self.bloqueo.close()
+
+    def registros(self):
+        return [dict(fila) for fila in self.db.execute("SELECT * FROM registros ORDER BY rowid DESC")]
+
+    def ruta_revision(self, id_pdf):
+        return self.revision / f"{id_pdf}.pdf"
+
+    def pendientes(self, estado):
+        return self.db.execute("SELECT * FROM registros WHERE estado=? ORDER BY rowid", (estado,)).fetchall()
+
+    def tick(self):
+        self.aviso = ""
+        ahora = time.monotonic()
+        visibles = set()
+        for carpeta in self.config.entradas:
+            try:
+                archivos = sorted(carpeta.iterdir())
+            except OSError as error:
+                self.aviso = f"No se puede leer {carpeta.name}. {error}"
+                continue
+            for ruta in archivos:
+                if ruta.suffix.lower() != ".pdf" or ruta.is_symlink() or not ruta.is_file():
+                    continue
+                try:
+                    actual = firma(ruta)
+                    if not actual:
+                        continue
+                    visibles.add(ruta)
+                    anterior, desde = self.observados.get(ruta, (None, ahora))
+                    if anterior != actual:
+                        self.observados[ruta] = actual, ahora
+                    elif ahora - desde >= self.config.espera:
+                        with ruta.open("rb") as archivo:
+                            archivo.seek(max(0, actual[2] - 2048))
+                            terminado = b"%%EOF" in archivo.read()
+                        if terminado or ahora - desde >= max(30, self.config.espera):
+                            self.recibir(ruta, actual)
+                except OSError as error:
+                    self.aviso = f"No se puede incorporar {ruta.name}. {error}"
+        self.observados = {ruta: estado for ruta, estado in self.observados.items() if ruta in visibles}
+
+        for fila in self.pendientes("recibido"):
+            id_pdf = fila["id"]
+            lectura = extraer(self.ruta_revision(id_pdf), self.config.tesseract, self.config.idioma, self.config.umbral)
+            if lectura.observaciones or self.config.aprobar_manualmente:
+                self.guardar_lectura(id_pdf, lectura, "revision",
+                                     "\n".join(lectura.observaciones) or "Confirme los datos del piloto.")
+            else:
+                self.guardar_lectura(id_pdf, lectura, "archivar")
+        for fila in self.pendientes("archivar"):
+            self.archivar(fila)
+        if ahora >= self.proximo_excel:
+            self.exportar()
+            self.proximo_excel = ahora + 5
+
+    def recibir(self, origen, anterior):
+        temporal = copiar(origen, self.revision)
+        try:
+            if firma(origen) != anterior:
+                return
+            id_pdf = huella(temporal)
+            previo = self.db.execute("SELECT estado, destino FROM registros WHERE id=?", (id_pdf,)).fetchone()
+            if previo and previo["estado"] == "completado":
+                destino = Path(previo["destino"])
+                if not destino.is_file() or huella(destino) != id_pdf:
+                    self.aviso = f"Falta o cambió el destino de {origen.name}. Se conserva en la entrada."
+                    return
+            else:
+                copia = self.ruta_revision(id_pdf)
+                if not copia.exists() or huella(copia) != id_pdf:
+                    publicar(temporal, copia)
+                with self.db:
+                    self.db.execute("INSERT OR IGNORE INTO registros (id, archivo) VALUES (?, ?)", (id_pdf, origen.name))
+            if firma(origen) == anterior:
+                origen.unlink()
+        finally:
+            temporal.unlink(missing_ok=True)
+
+    def guardar_lectura(self, id_pdf, lectura, estado, razon=""):
+        datos = lectura.datos
+        with self.db:
+            self.db.execute(
+                """UPDATE registros SET codigo=?, nombre=?, tipo=?, fecha=?, fuente=?,
+                   estado=?, observacion=?, destino='' WHERE id=?""",
+                (datos.codigo, datos.nombre, datos.tipo, datos.fecha, lectura.fuente, estado, razon, id_pdf),
+            )
+
+    def resolver_destino(self, id_pdf, datos):
+        candidatas = []
+        for carpeta in self.config.expedientes.iterdir():
+            if not carpeta.is_dir() and not carpeta.is_symlink():
+                continue
+            partes = re.split(r"\s+[-–—]\s+", carpeta.name, maxsplit=1)
+            if len(partes) != 2:
+                continue
+            codigo, nombre = partes
+            if codigo.upper() == datos.codigo:
+                candidatas.append((carpeta, nombre))
+            elif codigo.isascii() and codigo.isdigit() and datos.codigo.isdigit() and int(codigo) == int(datos.codigo):
+                raise ValueError("Existe una carpeta con el código equivalente y otros ceros iniciales.")
+        if len(candidatas) > 1:
+            raise ValueError("Hay varias carpetas con ese código de afiliado.")
+        if candidatas:
+            afiliado, nombre = candidatas[0]
+            if normalizar(nombre) != normalizar(datos.nombre):
+                raise ValueError("El nombre difiere del expediente que ya usa ese código.")
+        else:
+            afiliado = self.config.expedientes / f"{datos.codigo} - {datos.nombre}"
+        return afiliado / datos.tipo / f"{datos.fecha}_{id_pdf[:20]}.pdf"
+
+    def corregir(self, id_pdf, datos):
+        fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
+        if not fila:
+            raise ValueError("Este PDF ya no está pendiente de revisión.")
+        lectura = validar(datos)
+        if lectura.observaciones:
+            raise ValueError("\n".join(lectura.observaciones))
+        try:
+            with abrir_pdf(self.ruta_revision(id_pdf)):
+                pass
+        except (RuntimeError, ValueError, OSError):
+            raise ValueError("El PDF no se puede abrir. Vuelva a escanear el expediente.") from None
+        self.resolver_destino(id_pdf, lectura.datos)
+        self.guardar_lectura(id_pdf, Lectura(lectura.datos, fuente="Revisión manual"), "archivar")
+
+    def descartar(self, id_pdf):
+        with self.db:
+            self.db.execute("UPDATE registros SET estado='descartado' WHERE id=? AND estado='revision'", (id_pdf,))
+
+    def archivar(self, fila):
+        id_pdf = fila["id"]
+        datos = Datos(fila["codigo"], fila["nombre"], fila["tipo"], fila["fecha"])
+        temporal = None
+        try:
+            destino = self.resolver_destino(id_pdf, datos)
+            afiliado = destino.parent.parent
+            for carpeta in (afiliado, *(afiliado / categoria for categoria in CATEGORIAS)):
+                if carpeta.is_symlink():
+                    raise ValueError("El expediente contiene un enlace.")
+                carpeta.mkdir(exist_ok=True)
+            if destino.is_symlink():
+                raise ValueError("El destino del PDF es un enlace.")
+            if destino.exists():
+                if huella(destino) != id_pdf:
+                    raise ValueError("Ya existe un PDF distinto en el destino.")
+            else:
+                temporal = copiar(self.ruta_revision(id_pdf), destino.parent)
+                if huella(temporal) != id_pdf:
+                    raise ValueError("La copia de trabajo cambió. Vuelva a escanear.")
+                publicar(temporal, destino)
+            with self.db:
+                self.db.execute("UPDATE registros SET estado='excel', destino=? WHERE id=?", (str(destino), id_pdf))
+        except (OSError, ValueError) as error:
+            self.guardar_lectura(id_pdf, Lectura(datos, fuente=fila["fuente"]), "revision", str(error))
+        finally:
+            if temporal:
+                temporal.unlink(missing_ok=True)
+
+    def exportar(self):
+        for fila in self.pendientes("excel"):
+            id_pdf = fila["id"]
+            try:
+                destino = Path(fila["destino"])
+                if not destino.is_file() or huella(destino) != id_pdf:
+                    raise ValueError("Verifique el PDF archivado antes de registrar en Excel.")
+                registrar(self.config.excel, self.config.hoja, Datos(fila["codigo"], fila["nombre"]))
+            except Exception as error:
+                mensaje = (
+                    "Cierre la bitácora en Excel y compruebe los permisos de escritura."
+                    if isinstance(error, PermissionError) else f"Bitácora pendiente. {error}"
+                )
+                with self.db:
+                    self.db.execute("UPDATE registros SET observacion=? WHERE id=?", (mensaje, id_pdf))
+                continue
+            with self.db:
+                self.db.execute("UPDATE registros SET estado='completado', observacion='' WHERE id=?", (id_pdf,))
+            try:
+                self.ruta_revision(id_pdf).unlink(missing_ok=True)
+            except OSError:
+                self.aviso = "Quedó una copia de trabajo en la carpeta de revisión."

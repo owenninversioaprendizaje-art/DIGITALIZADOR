@@ -1,0 +1,25 @@
+name: Ejecutable de Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Compilar y probar el ejecutable
+        shell: pwsh
+        run: ./scripts/Compilar-Windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DIGITALIZADOR-Windows-x64
+          path: dist/Digitalizador.exe
+          if-no-files-found: error
