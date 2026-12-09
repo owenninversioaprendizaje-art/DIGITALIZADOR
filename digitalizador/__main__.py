@@ -8,14 +8,18 @@ from digitalizador.flujo import Configuracion
 
 def configurar():
     carpeta_base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
+    tesseract_local = carpeta_base / "ocr" / "tesseract.exe"
     tesseract = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR" / "tesseract.exe"
+    if tesseract_local.is_file():
+        tesseract = tesseract_local
+    tesseract_predeterminado = str(tesseract) if tesseract.is_file() else "tesseract"
     parser = argparse.ArgumentParser(description="Digitalizador de expedientes de afiliados")
     parser.add_argument("--datos", type=Path, default=carpeta_base / "datos")
     parser.add_argument("--entrada", type=Path, action="append")
     parser.add_argument("--expedientes", type=Path)
     parser.add_argument("--excel", type=Path)
     parser.add_argument("--hoja")
-    parser.add_argument("--tesseract", default=str(tesseract) if os.name == "nt" and tesseract.is_file() else "tesseract")
+    parser.add_argument("--tesseract", default=tesseract_predeterminado)
     parser.add_argument("--idioma", default="spa")
     parser.add_argument("--umbral", type=float, default=75)
     parser.add_argument("--espera", type=float, default=5)

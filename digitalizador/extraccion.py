@@ -117,8 +117,15 @@ def abrir_pdf(ruta: Path):
 def lineas_ocr(pagina, tesseract, idioma):
     escala = min(300 / 72, 4000 / max(pagina.rect.width, pagina.rect.height))
     imagen = pagina.get_pixmap(matrix=pymupdf.Matrix(escala, escala), colorspace=pymupdf.csGRAY)
+    argumentos = [tesseract, "stdin", "stdout", "-l", idioma, "--psm", "11"]
+    ejecutable = Path(tesseract)
+    if ejecutable.is_absolute():
+        tessdata = ejecutable.parent / "tessdata"
+        if tessdata.is_dir():
+            argumentos.extend(("--tessdata-dir", str(tessdata)))
+    argumentos.append("tsv")
     proceso = subprocess.run(
-        [tesseract, "stdin", "stdout", "-l", idioma, "--psm", "11", "tsv"],
+        argumentos,
         input=imagen.tobytes("png"), capture_output=True, check=True, timeout=45,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )

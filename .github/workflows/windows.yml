@@ -20,6 +20,6 @@ jobs:
         run: ./scripts/Compilar-Windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: DIGITALIZADOR-Windows-x64
-          path: dist/Digitalizador.exe
+          name: DIGITALIZADOR-Windows-x64-OCR
+          path: dist/paquete/
           if-no-files-found: error

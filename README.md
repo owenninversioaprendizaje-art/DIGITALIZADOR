@@ -29,6 +29,6 @@ py -3.12 -m venv .venv
 
 ## Compilar en Windows x64
 
-Con Python 3.12 x64 instalado, ejecute `powershell -File scripts/Compilar-Windows.ps1`. El binario se genera en `dist/Digitalizador.exe`. El flujo **Ejecutable de Windows** también puede compilarlo en GitHub Actions. La aplicación utiliza una instalación de Tesseract con el idioma español para el OCR.
+Con Python 3.12 x64 y 7-Zip instalados, ejecute `powershell -File scripts/Compilar-Windows.ps1`. El paquete se genera en `dist/paquete`, con `Digitalizador.exe` y la carpeta `ocr`. El flujo **Ejecutable de Windows** compila y verifica ese paquete en GitHub Actions. Para usarlo, extraiga el ZIP completo y abra el ejecutable. El OCR en español viene incluido. El escáner o la impresora multifunción debe poder generar un PDF por expediente.
 
 Las pruebas se ejecutan con `python -m unittest discover -s tests -v`.

@@ -276,11 +276,16 @@ class Ventana:
 
 
 def ejecutar(config, diagnostico=None):
+    entradas = (
+        {ruta.name for entrada in config.entradas for ruta in entrada.glob("*.pdf")}
+        if diagnostico else set()
+    )
     root = tk.Tk()
     ventana = Ventana(root, config)
     if diagnostico:
         def comprobar():
-            if config.raiz.joinpath("control.sqlite3").is_file() and ventana.estado.get().startswith("Vigilando"):
+            completados = {fila["archivo"] for fila in ventana.filas.values() if fila["estado"] == "completado"}
+            if ventana.estado.get().startswith("Vigilando") and entradas <= completados:
                 diagnostico.write_text("OK\n", encoding="utf-8")
                 ventana.cerrar()
             else:

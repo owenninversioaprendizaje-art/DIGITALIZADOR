@@ -35,7 +35,7 @@ Use una sola instancia escritora para el archivo y la bitácora. Mantenga la car
 
 ## Generar el ejecutable de Windows
 
-En Windows x64, instale Python 3.12 x64 y abra PowerShell en la carpeta del proyecto. Se puede compilar desde un entorno virtual.
+En Windows x64, instale Python 3.12 x64 y 7-Zip, y abra PowerShell en la carpeta del proyecto. Se puede compilar desde un entorno virtual.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -43,7 +43,9 @@ powershell -File .\scripts\Compilar-Windows.ps1 `
   -Python .\.venv\Scripts\python.exe
 ```
 
-El script ejecuta las pruebas, empaqueta la aplicación gráfica, comprueba que `dist\Digitalizador.exe` inicia y calcula su SHA-256. El ejecutable incorpora Python y las bibliotecas de la aplicación. El puesto de escaneo requiere Epson Scan 2, Document Capture Pro y Tesseract con `spa`. El mismo script está configurado en GitHub Actions, flujo **Ejecutable de Windows**. El artefacto de una compilación exitosa se llama **DIGITALIZADOR-Windows-x64**.
+El script genera `dist\paquete` con el ejecutable, Tesseract de Windows x64, sus DLL y `ocr\tessdata\spa.traineddata`. Verifica las descargas por SHA-256. El ejecutable busca primero el motor en `ocr`. Con `--tesseract` se puede indicar otro motor. Para distribuirlo, conserve toda la carpeta. El equipo del operario requiere el software de su escáner para generar los PDF.
+
+El flujo **Ejecutable de Windows** realiza la misma compilación en GitHub Actions. La prueba procesa un PDF rasterizado en español, comprueba el expediente y la bitácora, y publica **DIGITALIZADOR-Windows-x64-OCR**.
 
 ## Verificar y mantener
 

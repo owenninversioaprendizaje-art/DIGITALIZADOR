@@ -16,16 +16,29 @@ Ejecutar-Python @("-m", "pip", "install", "-r", "requirements-build.txt")
 Ejecutar-Python @("-m", "unittest", "discover", "-s", "tests", "-v")
 Ejecutar-Python @("-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--name", "Digitalizador", "--paths", ".", "digitalizador/__main__.py")
 $prueba = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ("Digitalizador-" + [guid]::NewGuid()))
+$paquete = Join-Path (Get-Location) "dist\paquete"
+$ocr = Join-Path $paquete "ocr"
 $resultado = Join-Path $prueba.FullName "resultado.txt"
 $datos = Join-Path $prueba.FullName "datos"
-$argumentos = '--datos "' + $datos + '" --diagnostico "' + $resultado + '"'
-$proceso = Start-Process -FilePath ".\dist\Digitalizador.exe" -ArgumentList $argumentos -PassThru
-if (-not $proceso.WaitForExit(60000)) {
-    & taskkill.exe /PID $proceso.Id /T /F
-    throw "El ejecutable no completó la prueba de inicio."
+$argumentos = '--datos "' + $datos + '" --espera 1 --diagnostico "' + $resultado + '"'
+if (Test-Path -LiteralPath $paquete) {
+    Remove-Item -LiteralPath $paquete -Recurse -Force
 }
-if ($proceso.ExitCode -ne 0 -or -not (Test-Path $resultado) -or (Get-Content $resultado -Raw).Trim() -ne "OK") {
-    throw "El ejecutable no inició correctamente."
+try {
+    & (Join-Path $PSScriptRoot "Preparar-OCR-Windows.ps1") -Destino $ocr -Temporal $prueba.FullName
+    $ejecutable = Join-Path $paquete "Digitalizador.exe"
+    Copy-Item -LiteralPath ".\dist\Digitalizador.exe" -Destination $ejecutable
+    Ejecutar-Python @("-m", "tests.verificar_paquete_windows", "preparar", $prueba.FullName)
+    $proceso = Start-Process -FilePath $ejecutable -ArgumentList $argumentos -PassThru
+    if (-not $proceso.WaitForExit(90000)) {
+        & taskkill.exe /PID $proceso.Id /T /F
+        throw "El ejecutable no completó la prueba de OCR."
+    }
+    if ($proceso.ExitCode -ne 0 -or -not (Test-Path $resultado) -or (Get-Content $resultado -Raw).Trim() -ne "OK") {
+        throw "El ejecutable no completó el flujo de prueba."
+    }
+    Ejecutar-Python @("-m", "tests.verificar_paquete_windows", "verificar", $prueba.FullName)
+    Get-FileHash $ejecutable -Algorithm SHA256
+} finally {
+    Remove-Item -LiteralPath $prueba.FullName -Recurse -Force
 }
-Remove-Item -LiteralPath $prueba.FullName -Recurse
-Get-FileHash ".\dist\Digitalizador.exe" -Algorithm SHA256

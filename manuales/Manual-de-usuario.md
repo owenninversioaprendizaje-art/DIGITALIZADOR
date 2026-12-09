@@ -4,12 +4,11 @@
 
 El Digitalizador recibe PDF de expedientes de afiliados de la Cooperativa de Ahorro y Crédito Talanga. Lee la primera página y guarda el expediente completo. El escáner genera **un PDF multipágina por expediente**.
 
-1. Extraiga el paquete en una carpeta de trabajo de Windows donde tenga permiso de escritura.
-2. Instale Epson Scan 2 y Document Capture Pro para el Epson DS-530 II. Configure un trabajo que guarde como PDF multipágina y asigne un nombre único por escaneo. Use 300 dpi como punto de partida y escaneo a doble cara si hay datos en ambos lados.
-3. Instale Tesseract OCR con el idioma español. El personal de soporte puede comprobarlo ejecutando `tesseract --list-langs` y verificando que aparezca `spa`.
-4. Abra el Digitalizador y confirme que se muestra «Vigilando las carpetas de entrada». En la configuración predeterminada, Epson debe guardar los PDF en `datos\entrada`.
+1. Extraiga el ZIP completo en una carpeta de trabajo de Windows con permiso de escritura. Mantenga la carpeta `ocr` junto a `Digitalizador.exe`. El motor y el idioma español vienen incluidos.
+2. Use el programa de su escáner o impresora multifunción para generar un PDF multipágina por expediente. Use 300 dpi como punto de partida y escanee a doble cara si hay datos en ambos lados. Para Epson DS-530 II, puede usar Epson Scan 2 y Document Capture Pro.
+3. Abra el Digitalizador y confirme que se muestra «Vigilando las carpetas de entrada». Guarde o copie el PDF a `datos\entrada`, junto al ejecutable.
 
-Referencias: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/cpd5/cpd59611.pdf) y [guía de instalación de Tesseract](https://github.com/tesseract-ocr/tessdoc/blob/main/Installation.md).
+Referencia: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/cpd5/cpd59611.pdf).
 
 ## Escanear y verificar
 
@@ -37,9 +36,9 @@ El archivo `bitacora.xlsx` se guarda aparte. Cada afiliado tiene una sola fila c
 
 - **Excel pendiente.** El PDF ya se archivó. Cierre el libro y deje que el Digitalizador reintente la escritura. Si persiste, comunique el mensaje que aparece bajo la lista.
 - **El PDF sigue en la entrada.** Compruebe que esté en la carpeta configurada y que Document Capture Pro haya terminado de escribirlo.
-- **OCR no disponible.** Solicite a soporte que confirme la instalación de Tesseract y del idioma español.
+- **OCR no disponible.** Compruebe que extrajo todo el ZIP y que la carpeta `ocr` sigue junto al ejecutable.
 - **Conflicto con un expediente existente.** Compare el código y el nombre con los documentos físicos antes de confirmar cualquier corrección.
 
 ## Primera prueba en la cooperativa
 
-Use el modo piloto con una portada ficticia y un PDF de dos páginas. Confirme la lectura, verifique que se crean las tres subcarpetas y abra el PDF para comprobar que contiene ambas páginas. Revise que Excel tiene dos columnas. Repita con una portada sin fecha y corrija el dato desde la bandeja. Antes de operar automáticamente, pruebe formatos antiguos y recientes representativos.
+Abra PowerShell en la carpeta extraída y ejecute `.\Digitalizador.exe --piloto`. Use una portada ficticia y un PDF de dos páginas. Confirme la lectura, verifique que se crean las tres subcarpetas y abra el PDF para comprobar que contiene ambas páginas. Revise que Excel tiene dos columnas. Repita con una portada sin fecha y corrija el dato desde la bandeja. Antes de operar automáticamente, pruebe formatos antiguos y recientes representativos.
