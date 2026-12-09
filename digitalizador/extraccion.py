@@ -123,17 +123,21 @@ def lineas_ocr(pagina, tesseract, idioma):
         tessdata = ejecutable.parent / "tessdata"
         if tessdata.is_dir():
             argumentos.extend(("--tessdata-dir", str(tessdata)))
-    argumentos.append("tsv")
+    argumentos.extend(("-c", "tessedit_create_tsv=1"))
     proceso = subprocess.run(
         argumentos,
         input=imagen.tobytes("png"), capture_output=True, check=True, timeout=45,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     lineas = {}
-    for fila in csv.DictReader(io.StringIO(proceso.stdout.decode("utf-8")), delimiter="\t"):
-        palabra = fila["text"].strip()
+    lector = csv.DictReader(io.StringIO(proceso.stdout.decode("utf-8-sig")), delimiter="\t")
+    campos_linea = ("block_num", "par_num", "line_num")
+    if not {*campos_linea, "text", "conf"}.issubset(lector.fieldnames or ()):
+        raise subprocess.SubprocessError("Tesseract no devolvió datos OCR en formato TSV.")
+    for fila in lector:
+        palabra = (fila["text"] or "").strip()
         if palabra:
-            clave = tuple(fila[campo] for campo in ("block_num", "par_num", "line_num"))
+            clave = tuple(fila[campo] for campo in campos_linea)
             lineas.setdefault(clave, []).append((palabra, float(fila["conf"])))
     return [
         (" ".join(palabra for palabra, _ in palabras),
