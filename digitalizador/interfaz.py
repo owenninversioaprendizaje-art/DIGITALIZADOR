@@ -33,6 +33,10 @@ def procesar(config, ordenes, eventos, detener):
                     if accion == "guardar":
                         flujo.corregir(id_pdf, datos)
                         eventos.put(("guardado", id_pdf))
+                    elif accion == "releer":
+                        flujo.releer(id_pdf)
+                        eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
+                        eventos.put(("releido", None))
                     else:
                         flujo.descartar(id_pdf)
                 except (OSError, ValueError) as error:
@@ -92,6 +96,8 @@ class Ventana:
         acciones.pack(fill="x", pady=(10, 5))
         self.revisar_boton = ttk.Button(acciones, text="Revisar datos", command=self.revisar, state="disabled")
         self.revisar_boton.pack(side="left")
+        self.releer_boton = ttk.Button(acciones, text="Volver a leer", command=self.releer, state="disabled")
+        self.releer_boton.pack(side="left", padx=(8, 0))
         self.pdf_boton = ttk.Button(acciones, text="Abrir PDF", command=self.abrir_seleccion, state="disabled")
         self.pdf_boton.pack(side="left", padx=8)
         self.retirar_boton = ttk.Button(acciones, text="Retirar de revisión", command=self.retirar, state="disabled")
@@ -132,6 +138,7 @@ class Ventana:
         fila = self.seleccion()
         modo = "normal" if fila and fila["estado"] == "revision" else "disabled"
         self.revisar_boton.configure(state=modo)
+        self.releer_boton.configure(state=modo)
         self.retirar_boton.configure(state=modo)
         self.pdf_boton.configure(state="normal" if fila else "disabled")
         self.detalle.set(fila["observacion"] if fila else "")
@@ -154,6 +161,15 @@ class Ventana:
         fila = self.seleccion()
         if fila:
             self.abrir(self.ruta(fila))
+
+    def releer(self):
+        fila = self.seleccion()
+        if fila and fila["estado"] == "revision":
+            if self.editor and self.editor.winfo_exists():
+                self.editor.lift()
+                return
+            self.releer_boton.configure(state="disabled")
+            self.ordenes.put(("releer", fila["id"], None))
 
     def retirar(self):
         fila = self.seleccion()
@@ -229,7 +245,12 @@ class Ventana:
             elif evento == "guardado":
                 if self.editor and self.editor.winfo_exists() and datos == self.id_edicion:
                     self.editor.destroy()
+            elif evento == "releido":
+                self.actualizar_seleccion()
+                messagebox.showinfo("Volver a leer", "Lectura terminada. Abra Revisar datos para comprobar los campos.",
+                                    parent=self.root)
             elif evento == "error":
+                self.actualizar_seleccion()
                 padre = self.editor if self.editor and self.editor.winfo_exists() else self.root
                 if padre == self.editor:
                     self.guardar_boton.configure(state="normal")

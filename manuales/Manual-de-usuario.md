@@ -27,6 +27,8 @@ El archivo `bitacora.xlsx` se guarda aparte. Cada afiliado tiene una sola fila c
 
 ## Corregir un expediente
 
+Si el PDF ya está en la bandeja, selecciónelo y pulse **Volver a leer** para actualizar los datos sugeridos. Después abra **Revisar datos** para comprobarlos y confirmar el archivo.
+
 1. En la alerta, pulse **Ver bandeja de revisión**. También puede usar el filtro **Requiere revisión**.
 2. Seleccione el registro y pulse **Revisar datos**. Compare el número, el nombre, el trámite y la fecha con la portada. Use **Abrir PDF completo** para consultar las demás páginas.
 3. Corrija los campos y pulse **Confirmar y archivar**. Escriba la fecha como `DD/MM/AAAA`.

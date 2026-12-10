@@ -14,8 +14,8 @@ CATEGORIAS = {"apertura": "Apertura", "actualizacion": "Actualización", "credit
 ETIQUETAS = {
     "codigo": r"(?:(?:codigo|numero|n[.°ºo]+|id)\s+(?:de(?:l)?\s+)?afiliad[oa]|afiliad[oa]\s+(?:n[.°ºo]+|codigo|numero))",
     "nombre": r"(?:nombre\s+(?:completo|y\s+apellidos)|nombres?\s+y\s+apellidos)",
-    "tipo": r"(?:tipo\s+(?:de\s+)?(?:accion|registro|tramite|operacion)|accion|tramite)",
-    "fecha": r"fecha(?:\s+de(?:\s+la)?\s+(?:accion|registro|tramite|operacion|apertura|actualizacion|credito))?",
+    "tipo": r"(?:tipo\s+(?:de\s+)?(?:accion|registro|tramite|operacion)|tramite\s+solicitado|accion|tramite)",
+    "fecha": r"fecha(?:\s+(?:del|de(?:\s+la)?)\s+(?:accion|registro|tramite|operacion|apertura|actualizacion|credito))?",
 }
 ENCABEZADOS = re.compile(
     r"^\s*(?:" + "|".join(f"(?P<{key}>{label})" for key, label in ETIQUETAS.items())
@@ -77,9 +77,61 @@ def validar(datos: Datos) -> Lectura:
     return Lectura(Datos(codigo, nombre, tipo, fecha), tuple(avisos))
 
 
+@dataclass(frozen=True)
+class Linea:
+    texto: str
+    confianza: float
+    caja: pymupdf.Rect
+
+
+def agrupar_lineas(grupos):
+    for palabras in grupos.values():
+        grupo = []
+        for palabra in sorted(palabras, key=lambda elemento: elemento.caja.x0):
+            if grupo and palabra.caja.x0 - grupo[-1].caja.x1 > 2.3 * max(palabra.caja.height, grupo[-1].caja.height):
+                yield unir_palabras(grupo)
+                grupo = []
+            grupo.append(palabra)
+        if grupo:
+            yield unir_palabras(grupo)
+
+
+def unir_palabras(palabras):
+    caja = pymupdf.Rect(palabras[0].caja)
+    for palabra in palabras[1:]:
+        caja |= palabra.caja
+    confianza = min((p.confianza for p in palabras if any(c.isalnum() for c in p.texto)), default=100)
+    return Linea(" ".join(p.texto for p in palabras), confianza, caja)
+
+
+def lineas_pdf(pagina):
+    grupos = {}
+    for x0, y0, x1, y1, texto, bloque, linea, _ in pagina.get_text("words"):
+        palabra = Linea(texto, 100, pymupdf.Rect(x0, y0, x1, y1))
+        grupos.setdefault((bloque, linea), []).append(palabra)
+    return list(agrupar_lineas(grupos))
+
+
+def debajo_de(etiqueta, lineas):
+    caja = etiqueta.caja
+    vecinas = [
+        linea for linea in lineas
+        if abs(caja.x0 - linea.caja.x0) <= caja.height
+        and 0.65 * caja.height <= linea.caja.y0 - caja.y0 <= 3.5 * caja.height
+    ]
+    if not vecinas:
+        return "", etiqueta.confianza
+    siguiente = min(vecinas, key=lambda linea: (linea.caja.y0, abs(caja.x0 - linea.caja.x0)))
+    texto = normalizar(siguiente.texto)
+    if ENCABEZADOS.match(texto) or OTRO_CAMPO.match(texto):
+        return "", etiqueta.confianza
+    return siguiente.texto, min(etiqueta.confianza, siguiente.confianza)
+
+
 def interpretar(lineas, fuente, umbral):
     encontrados = {}
-    for indice, (texto, confianza) in enumerate(lineas):
+    for indice, linea in enumerate(lineas):
+        texto, confianza = (linea.texto, linea.confianza) if isinstance(linea, Linea) else linea
         etiqueta = ENCABEZADOS.match(normalizar(texto))
         if not etiqueta:
             continue
@@ -87,7 +139,9 @@ def interpretar(lineas, fuente, umbral):
         prefijo = etiqueta.start("valor")
         original = next((texto[pos:].strip() for pos in range(len(texto) + 1)
                          if len(normalizar(texto[:pos])) == prefijo), "")
-        if not original and indice + 1 < len(lineas):
+        if not original and isinstance(linea, Linea):
+            original, confianza = debajo_de(linea, lineas)
+        elif not original and indice + 1 < len(lineas):
             siguiente, otra_confianza = lineas[indice + 1]
             normal = normalizar(siguiente)
             if not ENCABEZADOS.match(normal) and not OTRO_CAMPO.match(normal):
@@ -132,26 +186,23 @@ def lineas_ocr(pagina, tesseract, idioma):
     lineas = {}
     lector = csv.DictReader(io.StringIO(proceso.stdout.decode("utf-8-sig")), delimiter="\t")
     campos_linea = ("block_num", "par_num", "line_num")
-    if not {*campos_linea, "text", "conf"}.issubset(lector.fieldnames or ()):
+    if not {*campos_linea, "text", "conf", "left", "top", "width", "height"}.issubset(lector.fieldnames or ()):
         raise subprocess.SubprocessError("Tesseract no devolvió datos OCR en formato TSV.")
     for fila in lector:
         palabra = (fila["text"] or "").strip()
         if palabra:
             clave = tuple(fila[campo] for campo in campos_linea)
-            lineas.setdefault(clave, []).append((palabra, float(fila["conf"])))
-    return [
-        (" ".join(palabra for palabra, _ in palabras),
-         min((conf for palabra, conf in palabras if any(c.isalnum() for c in palabra)), default=100))
-        for palabras in lineas.values()
-    ]
+            x, y, ancho, alto = (int(fila[campo]) for campo in ("left", "top", "width", "height"))
+            caja = pymupdf.Rect(x, y, x + ancho, y + alto)
+            lineas.setdefault(clave, []).append(Linea(palabra, float(fila["conf"]), caja))
+    return list(agrupar_lineas(lineas))
 
 
 def extraer(ruta, tesseract, idioma, umbral):
     try:
         with abrir_pdf(ruta) as documento:
             pagina = documento[0]
-            lineas = [(linea.strip(), 100.0) for linea in pagina.get_text(sort=True).splitlines() if linea.strip()]
-            incorporado = interpretar(lineas, "Texto PDF", umbral)
+            incorporado = interpretar(lineas_pdf(pagina), "Texto PDF", umbral)
             if not incorporado.observaciones:
                 return incorporado
             try:

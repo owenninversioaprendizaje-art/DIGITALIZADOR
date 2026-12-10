@@ -202,6 +202,14 @@ class Flujo:
             afiliado = self.config.expedientes / f"{datos.codigo} - {datos.nombre}"
         return afiliado / datos.tipo / f"{datos.fecha}_{id_pdf[:20]}.pdf"
 
+    def releer(self, id_pdf):
+        fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
+        if not fila:
+            raise ValueError("Este PDF ya no está pendiente de revisión.")
+        lectura = extraer(self.ruta_revision(id_pdf), self.config.tesseract, self.config.idioma, self.config.umbral)
+        self.guardar_lectura(id_pdf, lectura, "revision",
+                             "\n".join(lectura.observaciones) or "Lectura actualizada. Confirme los datos.")
+
     def corregir(self, id_pdf, datos):
         fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
         if not fila:

@@ -21,11 +21,28 @@ PORTADA = (
 )
 
 
-def crear_pdf(ruta, textos=PORTADA, imagen=False):
+def crear_pdf(ruta, textos=PORTADA, imagen=False, columnas=False, segundo_codigo="000042"):
     with pymupdf.open() as documento:
         portada = documento.new_page()
-        for fila, texto in enumerate(textos):
-            portada.insert_text((55, 80 + fila * 32), texto, fontsize=18)
+        if columnas:
+            celdas = [
+                (48, 90, "TIPO DE TRÁMITE", "APERTURA"),
+                (220, 90, "FECHA DEL TRÁMITE", "09/12/2026"),
+                (398, 90, "CÓDIGO DE AFILIADO", "000042"),
+                (48, 170, "NOMBRE COMPLETO", "Ana María Molina"),
+                (305, 170, "IDENTIDAD SIMULADA", "DEMO-ID-000042"),
+                (48, 226, "NÚMERO DE AFILIADO", segundo_codigo),
+                (220, 226, "TIPO DE PERSONA", "Natural"),
+                (398, 226, "PAÍS", "Honduras"),
+                (48, 287, "TRÁMITE SOLICITADO", "APERTURA"),
+                (220, 287, "PRODUCTO", "AHORRO"),
+            ]
+            for x, y, etiqueta, valor in celdas:
+                portada.insert_text((x, y), etiqueta, fontsize=10, fontname="hebo")
+                portada.insert_text((x, y + 18), valor, fontsize=13)
+        else:
+            for fila, texto in enumerate(textos):
+                portada.insert_text((55, 80 + fila * 32), texto, fontsize=18)
         documento.new_page().insert_text((55, 80), "Anexo del expediente")
         if imagen:
             pixmap = documento[0].get_pixmap(matrix=pymupdf.Matrix(2, 2))
@@ -65,6 +82,36 @@ class FlujoTests(unittest.TestCase):
                 return list(libro.active.values)
             finally:
                 libro.close()
+
+    def test_portada_en_columnas_con_dos_codigos_iguales(self):
+        ruta = self.config.raiz / "columnas.pdf"
+        crear_pdf(ruta, columnas=True)
+        lectura = extraer(ruta, "tesseract", "eng", 75)
+        self.assertEqual(lectura.fuente, "Texto PDF")
+        self.assertEqual(lectura.observaciones, ())
+        self.assertEqual(lectura.datos, Datos("000042", "Ana María Molina", "apertura", "2026-12-09"))
+
+    def test_codigos_distintos_en_columnas_requieren_revision(self):
+        ruta = self.config.entradas[0] / "conflicto.pdf"
+        crear_pdf(ruta, columnas=True, segundo_codigo="000142")
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        self.assertIn("valores distintos para codigo", fila["observacion"])
+        self.assertFalse(self.config.excel.exists())
+
+    def test_releer_expediente_actualiza_campos_y_conserva_revision(self):
+        ruta = self.config.entradas[0] / "columnas.pdf"
+        crear_pdf(ruta, columnas=True)
+        self.flujo.config = replace(self.config, aprobar_manualmente=True)
+        self.procesar()
+        anterior, = self.flujo.registros()
+        self.flujo.db.execute("UPDATE registros SET codigo = '' WHERE id = ?", (anterior["id"],))
+        self.flujo.releer(anterior["id"])
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["codigo"], "000042")
+        self.assertEqual(fila["estado"], "revision")
+        self.assertFalse(self.config.excel.exists())
 
     def test_ambas_entradas_un_expediente_y_una_fila(self):
         respaldo = self.escanear("apertura.pdf").read_bytes()
