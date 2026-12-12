@@ -1,3 +1,4 @@
+import json
 import shutil
 import tempfile
 import unittest
@@ -21,7 +22,7 @@ PORTADA = (
 )
 
 
-def crear_pdf(ruta, textos=PORTADA, imagen=False, columnas=False, segundo_codigo="000042"):
+def crear_pdf(ruta, textos=PORTADA, imagen=False, columnas=False, segundo_codigo="000042", etiqueta_nombre="NOMBRE COMPLETO"):
     with pymupdf.open() as documento:
         portada = documento.new_page()
         if columnas:
@@ -29,7 +30,7 @@ def crear_pdf(ruta, textos=PORTADA, imagen=False, columnas=False, segundo_codigo
                 (48, 90, "TIPO DE TRÁMITE", "APERTURA"),
                 (220, 90, "FECHA DEL TRÁMITE", "09/12/2026"),
                 (398, 90, "CÓDIGO DE AFILIADO", "000042"),
-                (48, 170, "NOMBRE COMPLETO", "Ana María Molina"),
+                (48, 170, etiqueta_nombre, "Ana María Molina"),
                 (305, 170, "IDENTIDAD SIMULADA", "DEMO-ID-000042"),
                 (48, 226, "NÚMERO DE AFILIADO", segundo_codigo),
                 (220, 226, "TIPO DE PERSONA", "Natural"),
@@ -112,6 +113,27 @@ class FlujoTests(unittest.TestCase):
         self.assertEqual(fila["codigo"], "000042")
         self.assertEqual(fila["estado"], "revision")
         self.assertFalse(self.config.excel.exists())
+
+    def test_palabras_y_campos_extra_persisten(self):
+        palabras = {"nombre": ["Socio titular"], "Tipo de cuenta": ["Producto"]}
+        self.flujo.configurar_palabras(palabras)
+        self.flujo.close()
+        self.flujo = Flujo(self.config)
+        self.assertEqual(self.flujo.palabras, palabras)
+        ruta = self.config.entradas[0] / "personalizada.pdf"
+        crear_pdf(ruta, columnas=True, etiqueta_nombre="SOCIO TITULAR")
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "completado")
+        self.assertEqual(fila["nombre"], "Ana María Molina")
+        self.assertEqual(json.loads(fila["adicionales"]), {"Tipo de cuenta": "AHORRO"})
+        self.assertEqual(self.bitacora()[1:], [("000042", "Ana María Molina")])
+
+    def test_etiquetas_duplicadas_dejan_configuracion_anterior(self):
+        anterior = self.flujo.palabras
+        with self.assertRaisesRegex(ValueError, "más de un campo"):
+            self.flujo.configurar_palabras({"nombre": ["Titular"], "Extra": ["TITULAR"]})
+        self.assertEqual(self.flujo.palabras, anterior)
 
     def test_ambas_entradas_un_expediente_y_una_fila(self):
         respaldo = self.escanear("apertura.pdf").read_bytes()

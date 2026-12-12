@@ -4,11 +4,18 @@
 
 El Digitalizador recibe PDF de expedientes de afiliados de la Cooperativa de Ahorro y Crédito Talanga. Lee la primera página y guarda el expediente completo. El escáner genera **un PDF multipágina por expediente**.
 
-1. Extraiga el ZIP completo en una carpeta de trabajo de Windows con permiso de escritura. Mantenga la carpeta `ocr` junto a `Digitalizador.exe`. El motor y el idioma español vienen incluidos.
-2. Use el programa de su escáner o impresora multifunción para generar un PDF multipágina por expediente. Use 300 dpi como punto de partida y escanee a doble cara si hay datos en ambos lados. Para Epson DS-530 II, puede usar Epson Scan 2 y Document Capture Pro.
-3. Abra el Digitalizador y confirme que se muestra «Vigilando las carpetas de entrada». Guarde o copie el PDF a `datos\entrada`, junto al ejecutable.
+1. Extraiga el ZIP y ejecute `Instalar-Digitalizador.exe`. El asistente permite elegir la carpeta de instalación y crear un acceso directo. El OCR en español viene incluido.
+2. Abra **Digitalizador** desde Inicio. Use **Carpetas de entrada** para localizar la carpeta que vigila el programa. Confirme que se muestra «Vigilando las carpetas de entrada».
+3. Use el programa de su escáner o impresora para generar un PDF por expediente. Use 300 dpi como punto de partida y escanee a doble cara si hay datos en ambos lados. Guarde o copie el PDF en la carpeta de entrada.
 
 Referencia: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/cpd5/cpd59611.pdf).
+
+## Configurar palabras clave
+
+1. Abra **Palabras clave**. En **Campos del expediente**, escriba las etiquetas que aparecen en sus portadas separadas por comas. Por ejemplo, para el nombre, agregue «Titular» o «Socio titular».
+2. Para añadir un dato, ingrese el nombre del campo y sus etiquetas en **Campos adicionales** y pulse **Agregar o editar**. Por ejemplo, «Tipo de cuenta» puede buscar «Tipo de cuenta», «Producto de cooperativa» o «Producto».
+3. Pulse **Guardar palabras clave**. Los nuevos PDF usan esos ajustes. Para aplicar los cambios a un PDF en revisión, selecciónelo y pulse **Volver a leer**.
+4. Seleccione un PDF para ver los datos adicionales en la parte inferior de la lista. Si un campo adicional queda ambiguo o es ilegible, se deja sin valor. La bitácora Excel registra el código y nombre del afiliado.
 
 ## Escanear y verificar
 
@@ -41,6 +48,10 @@ Si el PDF ya está en la bandeja, selecciónelo y pulse **Volver a leer** para a
 - **OCR no disponible.** Compruebe que extrajo todo el ZIP y que la carpeta `ocr` sigue junto al ejecutable.
 - **Conflicto con un expediente existente.** Compare el código y el nombre con los documentos físicos antes de confirmar cualquier corrección.
 
+## Actualizar desde una versión anterior
+
+Cierre ambas versiones. Para conservar la cola y ubicaciones de trabajo, elija en el instalador la carpeta donde ya se encuentran el ejecutable y `datos`. Compruebe desde **Carpetas de entrada** que la ruta es la esperada. Si instala en una carpeta nueva, puede iniciar el nuevo ejecutable con `--datos` apuntando a la carpeta antigua. Si utilizaba otras rutas personalizadas, mantenga también esos parámetros.
+
 ## Primera prueba en la cooperativa
 
-Abra PowerShell en la carpeta extraída y ejecute `.\Digitalizador.exe --piloto`. Use una portada ficticia y un PDF de dos páginas. Confirme la lectura, verifique que se crean las tres subcarpetas y abra el PDF para comprobar que contiene ambas páginas. Revise que Excel tiene dos columnas. Repita con una portada sin fecha y corrija el dato desde la bandeja. Antes de operar automáticamente, pruebe formatos antiguos y recientes representativos.
+Abra PowerShell en la carpeta de instalación y ejecute `.\Digitalizador.exe --piloto`. Use una portada ficticia y un PDF de dos páginas. Confirme la lectura, verifique que se crean las tres subcarpetas y abra el PDF para comprobar que contiene ambas páginas. Revise que Excel tiene dos columnas. Repita con una portada sin fecha y corrija el dato desde la bandeja. Antes de operar automáticamente, pruebe formatos antiguos y recientes representativos.

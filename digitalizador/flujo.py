@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -9,7 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .bitacora import firma, registrar
-from .extraccion import CATEGORIAS, Datos, Lectura, abrir_pdf, extraer, normalizar, validar
+from .extraccion import (
+    CATEGORIAS, PALABRAS_INICIALES, Datos, Lectura, abrir_pdf, encabezados, extraer, normalizar, validar,
+)
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,13 @@ class Flujo:
                     observacion TEXT NOT NULL DEFAULT '', destino TEXT NOT NULL DEFAULT ''
                 )
             """)
+            with self.db:
+                columnas = {fila["name"] for fila in self.db.execute("PRAGMA table_info(registros)")}
+                if "adicionales" not in columnas:
+                    self.db.execute("ALTER TABLE registros ADD COLUMN adicionales TEXT NOT NULL DEFAULT '{}'")
+                self.db.execute("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)")
+            guardado = self.db.execute("SELECT valor FROM ajustes WHERE clave='palabras'").fetchone()
+            self.palabras = json.loads(guardado["valor"]) if guardado else PALABRAS_INICIALES
         except BaseException:
             self.bloqueo.close()
             raise
@@ -92,6 +102,17 @@ class Flujo:
     def close(self):
         self.db.close()
         self.bloqueo.close()
+
+    def configurar_palabras(self, palabras):
+        encabezados(palabras)
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('palabras', ?)",
+                            (json.dumps(palabras, ensure_ascii=False),))
+        self.palabras = palabras
+
+    def leer(self, id_pdf):
+        return extraer(self.ruta_revision(id_pdf), self.config.tesseract, self.config.idioma,
+                       self.config.umbral, self.palabras)
 
     def registros(self):
         return [dict(fila) for fila in self.db.execute("SELECT * FROM registros ORDER BY rowid DESC")]
@@ -135,7 +156,7 @@ class Flujo:
 
         for fila in self.pendientes("recibido"):
             id_pdf = fila["id"]
-            lectura = extraer(self.ruta_revision(id_pdf), self.config.tesseract, self.config.idioma, self.config.umbral)
+            lectura = self.leer(id_pdf)
             if lectura.observaciones or self.config.aprobar_manualmente:
                 self.guardar_lectura(id_pdf, lectura, "revision",
                                      "\n".join(lectura.observaciones) or "Confirme los datos del piloto.")
@@ -175,8 +196,8 @@ class Flujo:
         with self.db:
             self.db.execute(
                 """UPDATE registros SET codigo=?, nombre=?, tipo=?, fecha=?, fuente=?,
-                   estado=?, observacion=?, destino='' WHERE id=?""",
-                (datos.codigo, datos.nombre, datos.tipo, datos.fecha, lectura.fuente, estado, razon, id_pdf),
+                   estado=?, observacion=?, destino='', adicionales=? WHERE id=?""",
+                (datos.codigo, datos.nombre, datos.tipo, datos.fecha, lectura.fuente, estado, razon, json.dumps(lectura.adicionales, ensure_ascii=False), id_pdf),
             )
 
     def resolver_destino(self, id_pdf, datos):
@@ -206,12 +227,12 @@ class Flujo:
         fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
         if not fila:
             raise ValueError("Este PDF ya no está pendiente de revisión.")
-        lectura = extraer(self.ruta_revision(id_pdf), self.config.tesseract, self.config.idioma, self.config.umbral)
+        lectura = self.leer(id_pdf)
         self.guardar_lectura(id_pdf, lectura, "revision",
                              "\n".join(lectura.observaciones) or "Lectura actualizada. Confirme los datos.")
 
     def corregir(self, id_pdf, datos):
-        fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
+        fila = self.db.execute("SELECT adicionales FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
         if not fila:
             raise ValueError("Este PDF ya no está pendiente de revisión.")
         lectura = validar(datos)
@@ -223,7 +244,7 @@ class Flujo:
         except (RuntimeError, ValueError, OSError):
             raise ValueError("El PDF no se puede abrir. Vuelva a escanear el expediente.") from None
         self.resolver_destino(id_pdf, lectura.datos)
-        self.guardar_lectura(id_pdf, Lectura(lectura.datos, fuente="Revisión manual"), "archivar")
+        self.guardar_lectura(id_pdf, Lectura(lectura.datos, fuente="Revisión manual", adicionales=json.loads(fila["adicionales"])), "archivar")
 
     def descartar(self, id_pdf):
         with self.db:
@@ -253,7 +274,7 @@ class Flujo:
             with self.db:
                 self.db.execute("UPDATE registros SET estado='excel', destino=? WHERE id=?", (str(destino), id_pdf))
         except (OSError, ValueError) as error:
-            self.guardar_lectura(id_pdf, Lectura(datos, fuente=fila["fuente"]), "revision", str(error))
+            self.guardar_lectura(id_pdf, Lectura(datos, fuente=fila["fuente"], adicionales=json.loads(fila["adicionales"])), "revision", str(error))
         finally:
             if temporal:
                 temporal.unlink(missing_ok=True)

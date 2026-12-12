@@ -3,7 +3,7 @@ import io
 import re
 import subprocess
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -17,10 +17,48 @@ ETIQUETAS = {
     "tipo": r"(?:tipo\s+(?:de\s+)?(?:accion|registro|tramite|operacion)|tramite\s+solicitado|accion|tramite)",
     "fecha": r"fecha(?:\s+(?:del|de(?:\s+la)?)\s+(?:accion|registro|tramite|operacion|apertura|actualizacion|credito))?",
 }
-ENCABEZADOS = re.compile(
-    r"^\s*(?:" + "|".join(f"(?P<{key}>{label})" for key, label in ETIQUETAS.items())
-    + r")(?=\s|[:#]|$)\s*[:#]?\s*(?P<valor>.*)$"
-)
+CAMPOS_FIJOS = {
+    "codigo": "Código de afiliado",
+    "nombre": "Nombre completo",
+    "tipo": "Tipo de trámite",
+    "fecha": "Fecha del trámite",
+}
+PALABRAS_INICIALES = {
+    "codigo": ["Código de afiliado", "Número de afiliado"],
+    "nombre": ["Nombre", "Nombre completo", "Nombres y apellidos"],
+    "tipo": ["Tipo de trámite", "Trámite solicitado"],
+    "fecha": ["Fecha del trámite", "Fecha de registro"],
+    "Tipo de cuenta": ["Tipo de cuenta", "Producto de cooperativa", "Producto"],
+}
+
+
+def encabezados(palabras):
+    patrones = {campo: [patron] for campo, patron in ETIQUETAS.items()}
+    vistos = {}
+    for campo, aliases in palabras.items():
+        for alias in aliases:
+            etiqueta = normalizar(" ".join(alias.split()))
+            if not etiqueta or not any(c.isalnum() for c in etiqueta) or ":" in etiqueta or "#" in etiqueta:
+                raise ValueError(f"Escriba una etiqueta válida para «{campo}».")
+            if etiqueta in vistos and vistos[etiqueta] != campo:
+                raise ValueError(f"«{alias}» aparece en más de un campo.")
+            if any(otro != campo and re.fullmatch(patron, etiqueta) for otro, patron in ETIQUETAS.items()):
+                raise ValueError(f"«{alias}» pertenece a otro campo del expediente.")
+            vistos[etiqueta] = campo
+            patron = r"\s+".join(re.escape(parte) for parte in etiqueta.split())
+            patrones.setdefault(campo, []).append(patron)
+    return [
+        (campo, re.compile(r"^\s*(?P<etiqueta>" + patron + r")(?=\s|[:#]|$)\s*[:#]?\s*(?P<valor>.*)$"))
+        for campo, opciones in patrones.items() for patron in opciones
+    ]
+
+
+def detectar(texto, patrones):
+    coincidencias = ((campo, patron.match(texto)) for campo, patron in patrones)
+    return max(((campo, match) for campo, match in coincidencias if match),
+               key=lambda par: par[1].end("etiqueta"), default=None)
+
+
 OTRO_CAMPO = re.compile(r"^(?:identidad|fecha|direccion|telefono|firma|dni|correo|rtn|cedula|apellido|nombre)\b")
 TIPOS = {
     "apertura": r"apertura(?:\s+de\s+(?:una\s+)?cuenta(?:\s+de\s+(?:ahorro|aportaciones))?)?",
@@ -46,6 +84,7 @@ class Lectura:
     datos: Datos
     observaciones: tuple[str, ...] = ()
     fuente: str = ""
+    adicionales: dict[str, str] = field(default_factory=dict)
 
 
 def validar(datos: Datos) -> Lectura:
@@ -112,7 +151,7 @@ def lineas_pdf(pagina):
     return list(agrupar_lineas(grupos))
 
 
-def debajo_de(etiqueta, lineas):
+def debajo_de(etiqueta, lineas, patrones):
     caja = etiqueta.caja
     vecinas = [
         linea for linea in lineas
@@ -123,41 +162,47 @@ def debajo_de(etiqueta, lineas):
         return "", etiqueta.confianza
     siguiente = min(vecinas, key=lambda linea: (linea.caja.y0, abs(caja.x0 - linea.caja.x0)))
     texto = normalizar(siguiente.texto)
-    if ENCABEZADOS.match(texto) or OTRO_CAMPO.match(texto):
+    if detectar(texto, patrones) or OTRO_CAMPO.match(texto):
         return "", etiqueta.confianza
     return siguiente.texto, min(etiqueta.confianza, siguiente.confianza)
 
 
-def interpretar(lineas, fuente, umbral):
+def interpretar(lineas, fuente, umbral, palabras=None):
+    patrones = encabezados(PALABRAS_INICIALES if palabras is None else palabras)
     encontrados = {}
     for indice, linea in enumerate(lineas):
         texto, confianza = (linea.texto, linea.confianza) if isinstance(linea, Linea) else linea
-        etiqueta = ENCABEZADOS.match(normalizar(texto))
-        if not etiqueta:
+        coincidencia = detectar(normalizar(texto), patrones)
+        if not coincidencia:
             continue
-        clave = next(clave for clave in ETIQUETAS if etiqueta.group(clave) is not None)
+        clave, etiqueta = coincidencia
         prefijo = etiqueta.start("valor")
         original = next((texto[pos:].strip() for pos in range(len(texto) + 1)
                          if len(normalizar(texto[:pos])) == prefijo), "")
         if not original and isinstance(linea, Linea):
-            original, confianza = debajo_de(linea, lineas)
+            original, confianza = debajo_de(linea, lineas, patrones)
         elif not original and indice + 1 < len(lineas):
             siguiente, otra_confianza = lineas[indice + 1]
             normal = normalizar(siguiente)
-            if not ENCABEZADOS.match(normal) and not OTRO_CAMPO.match(normal):
+            if not detectar(normal, patrones) and not OTRO_CAMPO.match(normal):
                 original, confianza = siguiente, min(confianza, otra_confianza)
         if original:
             encontrados.setdefault(clave, []).append((original, confianza))
-    valores, avisos = {}, []
+    valores, adicionales, avisos = {}, {}, []
     for clave, candidatos in encontrados.items():
-        if len({normalizar(" ".join(valor.split())) for valor, _ in candidatos}) > 1:
+        distintos = {normalizar(" ".join(valor.split())) for valor, _ in candidatos}
+        if clave not in CAMPOS_FIJOS:
+            if len(distintos) == 1 and min(conf for _, conf in candidatos) >= umbral:
+                adicionales[clave] = candidatos[0][0]
+            continue
+        if len(distintos) > 1:
             avisos.append(f"Se detectaron valores distintos para {clave}.")
             continue
         valores[clave] = candidatos[0][0]
         if min(confianza for _, confianza in candidatos) < umbral:
             avisos.append(f"Lectura OCR de baja confianza en {clave}.")
     resultado = validar(Datos(**valores))
-    return Lectura(resultado.datos, (*resultado.observaciones, *avisos), fuente)
+    return Lectura(resultado.datos, (*resultado.observaciones, *avisos), fuente, adicionales)
 
 
 def abrir_pdf(ruta: Path):
@@ -198,18 +243,18 @@ def lineas_ocr(pagina, tesseract, idioma):
     return list(agrupar_lineas(lineas))
 
 
-def extraer(ruta, tesseract, idioma, umbral):
+def extraer(ruta, tesseract, idioma, umbral, palabras=None):
     try:
         with abrir_pdf(ruta) as documento:
             pagina = documento[0]
-            incorporado = interpretar(lineas_pdf(pagina), "Texto PDF", umbral)
+            incorporado = interpretar(lineas_pdf(pagina), "Texto PDF", umbral, palabras)
             if not incorporado.observaciones:
                 return incorporado
             try:
-                ocr = interpretar(lineas_ocr(pagina, tesseract, idioma), "OCR", umbral)
+                ocr = interpretar(lineas_ocr(pagina, tesseract, idioma), "OCR", umbral, palabras)
             except (OSError, subprocess.SubprocessError):
                 return Lectura(incorporado.datos, (*incorporado.observaciones,
-                    "OCR no disponible. Revise Tesseract y el idioma configurado."), incorporado.fuente)
+                    "OCR no disponible. Revise Tesseract y el idioma configurado."), incorporado.fuente, incorporado.adicionales)
             campos = ("codigo", "nombre", "tipo", "fecha")
             diferencias = tuple(
                 f"El texto del PDF y el OCR discrepan en {campo}."
@@ -219,7 +264,7 @@ def extraer(ruta, tesseract, idioma, umbral):
             )
             conflictos = tuple(aviso for aviso in incorporado.observaciones if "valores distintos" in aviso)
             if diferencias or conflictos:
-                return Lectura(ocr.datos, (*ocr.observaciones, *diferencias, *conflictos), ocr.fuente)
+                return Lectura(ocr.datos, (*ocr.observaciones, *diferencias, *conflictos), ocr.fuente, ocr.adicionales)
             return ocr if any(getattr(ocr.datos, campo) for campo in campos) else incorporado
     except (ValueError, RuntimeError, OSError):
         return Lectura(Datos(), ("PDF incompleto, dañado o protegido. Vuelva a escanear.",))

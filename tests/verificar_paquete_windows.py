@@ -1,10 +1,12 @@
 """Crea una entrada rasterizada y verifica el resultado del ejecutable empaquetado."""
 import argparse
+import json
 import sqlite3
 from pathlib import Path
 
 from openpyxl import load_workbook
 
+from digitalizador.flujo import Configuracion, Flujo
 from tests.test_flujo import crear_pdf
 
 
@@ -17,8 +19,12 @@ def main():
     entrada = datos / "entrada" / "portada.pdf"
     original = args.raiz / "original.pdf"
     if args.paso == "preparar":
-        entrada.parent.mkdir(parents=True)
-        crear_pdf(original, imagen=True, columnas=True)
+        flujo = Flujo(Configuracion(datos, (entrada.parent,), datos / "expedientes", datos / "bitacora.xlsx"))
+        try:
+            flujo.configurar_palabras({"nombre": ["Socio titular"], "Tipo de cuenta": ["Producto"]})
+        finally:
+            flujo.close()
+        crear_pdf(original, imagen=True, columnas=True, etiqueta_nombre="SOCIO TITULAR")
         entrada.write_bytes(original.read_bytes())
         return
     afiliado = datos / "expedientes" / "000042 - Ana María Molina"
@@ -36,10 +42,12 @@ def main():
             libro.close()
     conexion = sqlite3.connect(datos / "control.sqlite3")
     try:
-        assert conexion.execute("SELECT fuente, estado FROM registros").fetchall() == [("OCR", "completado")]
+        fuente, estado, adicionales = conexion.execute("SELECT fuente, estado, adicionales FROM registros").fetchone()
+        assert (fuente, estado) == ("OCR", "completado")
+        assert json.loads(adicionales) == {"Tipo de cuenta": "AHORRO"}
     finally:
         conexion.close()
-    print("OCR integrado en español, archivo y bitácora verificados.")
+    print("Instalación, OCR en español, palabras clave, campos adicionales y bitácora verificados.")
 
 
 if __name__ == "__main__":

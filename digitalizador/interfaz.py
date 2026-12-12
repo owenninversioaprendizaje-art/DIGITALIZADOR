@@ -1,3 +1,4 @@
+import json
 import os
 import queue
 import subprocess
@@ -11,6 +12,7 @@ import pymupdf
 
 from .extraccion import CATEGORIAS, Datos, abrir_pdf
 from .flujo import Flujo
+from .pantalla_palabras import PantallaPalabras
 
 
 ESTADOS = {
@@ -25,6 +27,7 @@ def procesar(config, ordenes, eventos, detener):
     except Exception as error:
         eventos.put(("inicio", str(error)))
         return
+    eventos.put(("palabras", flujo.palabras))
     try:
         while not detener.is_set():
             while not ordenes.empty():
@@ -33,6 +36,9 @@ def procesar(config, ordenes, eventos, detener):
                     if accion == "guardar":
                         flujo.corregir(id_pdf, datos)
                         eventos.put(("guardado", id_pdf))
+                    elif accion == "palabras":
+                        flujo.configurar_palabras(datos)
+                        eventos.put(("palabras", flujo.palabras))
                     elif accion == "releer":
                         flujo.releer(id_pdf)
                         eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
@@ -40,7 +46,7 @@ def procesar(config, ordenes, eventos, detener):
                     else:
                         flujo.descartar(id_pdf)
                 except (OSError, ValueError) as error:
-                    eventos.put(("error", str(error)))
+                    eventos.put(("error_palabras" if accion == "palabras" else "error", str(error)))
             try:
                 flujo.tick()
                 eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
@@ -57,44 +63,79 @@ class Ventana:
         self.detener = threading.Event()
         self.ordenes, self.eventos = queue.Queue(), queue.Queue()
         self.filas, self.notificados = {}, set()
-        self.editor = self.alerta = None
+        self.editor = self.alerta = self.config_palabras = None
+        self.palabras = None
         self.filtro = tk.StringVar(value="Todos")
         self.estado = tk.StringVar(value="Iniciando…")
-        self.resumen = tk.StringVar()
         self.detalle = tk.StringVar()
         root.title("Digitalizador · Cooperativa Talanga")
         root.geometry("1030x630")
         root.minsize(800, 510)
+        estilo = ttk.Style(root)
+        estilo.theme_use("clam")
+        root.configure(background="#f1f5f9")
+        estilo.configure("TFrame", background="#f1f5f9")
+        estilo.configure("TLabel", background="#f1f5f9", foreground="#19344a", font=("Segoe UI", 10))
+        estilo.configure("Titulo.TLabel", foreground="#102c3c", font=("Segoe UI", 22, "bold"))
+        estilo.configure("TButton", padding=(9, 6))
+        estilo.configure("Accion.TButton", foreground="white", background="#08675f", padding=(10, 7))
+        estilo.map("Accion.TButton", background=[("disabled", "#829898"), ("active", "#0a504c")],
+                   foreground=[("disabled", "white")])
+        estilo.configure("Treeview", font=("Segoe UI", 10), rowheight=29, background="white",
+                         fieldbackground="white", foreground="#162e41")
+        estilo.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"), padding=(6, 6))
+        estilo.map("Treeview", background=[("selected", "#16675f")], foreground=[("selected", "white")])
         panel = ttk.Frame(root, padding=22)
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text="Digitalizador de expedientes", font=("Segoe UI", 22, "bold")).pack(anchor="w")
+        encabezado = ttk.Frame(panel)
+        encabezado.pack(fill="x")
+        ttk.Label(encabezado, text="Digitalizador de expedientes", style="Titulo.TLabel").pack(side="left")
+        self.boton_config = ttk.Button(encabezado, text="Palabras clave", command=self.editar_palabras, state="disabled")
+        self.boton_config.pack(side="right")
         modo = "Piloto · confirmación manual" if config.aprobar_manualmente else "Clasificación automática"
-        ttk.Label(panel, text=f"{modo}   |   Entradas vigiladas: {len(config.entradas)}").pack(anchor="w", pady=(5, 15))
-        ttk.Label(panel, textvariable=self.resumen).pack(anchor="w")
+        ttk.Label(panel, text=f"{modo}   |   Entradas vigiladas: {len(config.entradas)}").pack(anchor="w", pady=(5, 12))
         controles = ttk.Frame(panel)
-        controles.pack(fill="x", pady=8)
+        controles.pack(fill="x", pady=(0, 10))
+        self.metricas = {}
+        for estado, titulo, filtro in (("revision", "Por revisar", "Requiere revisión"),
+                                       ("excel", "Excel pendiente", "Excel pendiente"),
+                                       ("completado", "Completados", "Completado")):
+            variable = self.metricas[estado] = tk.StringVar(value=f"0 · {titulo}")
+            ttk.Button(controles, textvariable=variable, command=lambda f=filtro: self.filtrar(f)).pack(side="left", padx=(0, 6))
+        ttk.Button(controles, text="Abrir bitácora", command=self.abrir_bitacora).pack(side="right")
+        entrada = ttk.Menubutton(controles, text="Carpetas de entrada")
+        entrada.pack(side="right", padx=(0, 6))
+        menu = tk.Menu(entrada, tearoff=False)
+        for carpeta in config.entradas:
+            menu.add_command(label=str(carpeta), command=lambda ruta=carpeta: self.abrir(ruta))
+        entrada.configure(menu=menu)
+        barra = ttk.Frame(panel)
+        barra.pack(fill="x", pady=(0, 5))
+        ttk.Label(barra, text="Mostrar").pack(side="left", padx=(0, 6))
         filtros = ("Todos", "Requiere revisión", "Excel pendiente", "Completado", "Retirado")
-        filtro = ttk.Combobox(controles, state="readonly", values=filtros, textvariable=self.filtro)
+        filtro = ttk.Combobox(barra, state="readonly", values=filtros, textvariable=self.filtro, width=20)
         filtro.pack(side="left")
         filtro.bind("<<ComboboxSelected>>", lambda _: self.refrescar())
-        ttk.Button(controles, text="Abrir bitácora", command=lambda: self.abrir(config.excel)).pack(side="right")
         cuadro = ttk.Frame(panel)
         cuadro.pack(fill="both", expand=True)
-        columnas = ("archivo", "codigo", "tipo", "fecha", "estado")
+        columnas = ("archivo", "codigo", "nombre", "tipo", "fecha", "estado")
         self.lista = ttk.Treeview(cuadro, columns=columnas, show="headings", selectmode="browse")
-        for columna, titulo, ancho in zip(columnas, ("PDF recibido", "Código", "Tipo", "Fecha", "Estado"),
-                                         (260, 95, 110, 95, 145)):
+        for columna, titulo, ancho in zip(columnas, ("PDF recibido", "Código", "Nombre", "Trámite", "Fecha", "Estado"),
+                                         (190, 85, 155, 105, 95, 145)):
             self.lista.heading(columna, text=titulo)
-            self.lista.column(columna, width=ancho, stretch=columna == "archivo")
+            self.lista.column(columna, width=ancho, stretch=columna in ("archivo", "nombre"))
         scroll = ttk.Scrollbar(cuadro, orient="vertical", command=self.lista.yview)
         self.lista.configure(yscrollcommand=scroll.set)
         self.lista.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        self.lista.tag_configure("revision", background="#fff2d9")
+        self.lista.tag_configure("excel", background="#e8f1ff")
+        self.lista.tag_configure("completado", background="#eaf7ef")
         self.lista.bind("<<TreeviewSelect>>", lambda _: self.actualizar_seleccion())
         self.lista.bind("<Double-1>", lambda _: self.revisar())
         acciones = ttk.Frame(panel)
         acciones.pack(fill="x", pady=(10, 5))
-        self.revisar_boton = ttk.Button(acciones, text="Revisar datos", command=self.revisar, state="disabled")
+        self.revisar_boton = ttk.Button(acciones, text="Revisar datos", command=self.revisar, state="disabled", style="Accion.TButton")
         self.revisar_boton.pack(side="left")
         self.releer_boton = ttk.Button(acciones, text="Volver a leer", command=self.releer, state="disabled")
         self.releer_boton.pack(side="left", padx=(8, 0))
@@ -110,6 +151,24 @@ class Ventana:
         root.protocol("WM_DELETE_WINDOW", self.cerrar)
         root.after(250, self.recibir_eventos)
 
+    def filtrar(self, filtro):
+        self.filtro.set(filtro)
+        self.refrescar()
+
+    def editar_palabras(self):
+        if self.config_palabras and self.config_palabras.winfo_exists():
+            self.config_palabras.lift()
+            return
+        self.config_palabras = PantallaPalabras(
+            self.root, self.palabras, lambda datos: self.ordenes.put(("palabras", None, datos)),
+        )
+
+    def abrir_bitacora(self):
+        if not self.config.excel.is_file():
+            messagebox.showinfo("Bitácora", "La bitácora se crea al completar el primer expediente.", parent=self.root)
+            return
+        self.abrir(self.config.excel)
+
     def seleccion(self):
         claves = self.lista.selection()
         return self.filas.get(claves[0]) if claves else None
@@ -122,14 +181,14 @@ class Ventana:
             if clave not in visibles:
                 self.lista.delete(clave)
         for indice, (clave, fila) in enumerate(visibles.items()):
-            valores = (fila["archivo"], fila["codigo"], CATEGORIAS.get(fila["tipo"], ""),
+            valores = (fila["archivo"], fila["codigo"], fila["nombre"], CATEGORIAS.get(fila["tipo"], ""),
                        fila["fecha"], ESTADOS[fila["estado"]])
             if self.lista.exists(clave):
-                self.lista.item(clave, values=valores)
+                self.lista.item(clave, values=valores, tags=(fila["estado"],))
                 if self.lista.index(clave) != indice:
                     self.lista.move(clave, "", indice)
             else:
-                self.lista.insert("", indice, iid=clave, values=valores)
+                self.lista.insert("", indice, iid=clave, values=valores, tags=(fila["estado"],))
         if seleccion and seleccion[0] in visibles and self.lista.selection() != seleccion:
             self.lista.selection_set(seleccion[0])
         self.actualizar_seleccion()
@@ -141,14 +200,17 @@ class Ventana:
         self.releer_boton.configure(state=modo)
         self.retirar_boton.configure(state=modo)
         self.pdf_boton.configure(state="normal" if fila else "disabled")
-        self.detalle.set(fila["observacion"] if fila else "")
+        adicionales = json.loads(fila["adicionales"]) if fila else {}
+        datos = "  ·  ".join(f"{campo}: {valor}" for campo, valor in adicionales.items())
+        aviso = fila["observacion"] if fila else "Seleccione un expediente para ver sus datos."
+        self.detalle.set("\n".join(filter(None, (aviso, datos))))
 
     def ruta(self, fila):
         return Path(fila["destino"]) if fila["destino"] else self.config.raiz / "revision" / (fila["id"] + ".pdf")
 
     def abrir(self, ruta):
         try:
-            if not ruta.is_file():
+            if not ruta.exists():
                 raise OSError("El archivo todavía no está disponible.")
             if sys.platform == "win32":
                 os.startfile(ruta)
@@ -211,7 +273,11 @@ class Ventana:
             datos = Datos(**{campo: variable.get() for campo, variable in variables.items()})
             self.ordenes.put(("guardar", fila["id"], datos))
 
-        self.guardar_boton = ttk.Button(form, text="Confirmar y archivar", command=guardar)
+        adicionales = json.loads(fila["adicionales"])
+        if adicionales:
+            texto = "\n".join(f"{campo}: {valor}" for campo, valor in adicionales.items())
+            ttk.Label(form, text=texto, wraplength=310).pack(anchor="w", pady=(2, 6))
+        self.guardar_boton = ttk.Button(form, text="Confirmar y archivar", command=guardar, style="Accion.TButton")
         self.guardar_boton.pack(anchor="w")
         try:
             with abrir_pdf(self.ruta(fila)) as pdf:
@@ -235,13 +301,25 @@ class Ventana:
                 revision = {fila["id"] for fila in filas if fila["estado"] == "revision"}
                 excel = [fila for fila in filas if fila["estado"] == "excel"]
                 terminados = sum(fila["estado"] == "completado" for fila in filas)
-                self.resumen.set(f"En revisión: {len(revision)}     Excel pendiente: {len(excel)}     Completados: {terminados}")
+                self.metricas["revision"].set(f"{len(revision)} · Por revisar")
+                self.metricas["excel"].set(f"{len(excel)} · Excel pendiente")
+                self.metricas["completado"].set(f"{terminados} · Completados")
                 pendiente = next((fila["observacion"] for fila in excel if fila["observacion"]), "")
                 self.estado.set(aviso or pendiente or "Vigilando las carpetas de entrada.")
                 nuevas = revision - self.notificados
                 self.notificados = revision
                 if nuevas:
                     self.alertar(len(nuevas))
+            elif evento == "palabras":
+                self.palabras = datos
+                self.boton_config.configure(state="normal")
+                if self.config_palabras and self.config_palabras.winfo_exists():
+                    self.config_palabras.destroy()
+                    messagebox.showinfo("Palabras clave", "Cambios guardados. Use Volver a leer para un PDF en revisión.",
+                                        parent=self.root)
+            elif evento == "error_palabras":
+                if self.config_palabras and self.config_palabras.winfo_exists():
+                    self.config_palabras.mostrar_error(datos)
             elif evento == "guardado":
                 if self.editor and self.editor.winfo_exists() and datos == self.id_edicion:
                     self.editor.destroy()
@@ -277,8 +355,7 @@ class Ventana:
             ttk.Label(panel, textvariable=self.mensaje).pack(pady=(0, 8))
 
             def ver_revision():
-                self.filtro.set("Requiere revisión")
-                self.refrescar()
+                self.filtrar("Requiere revisión")
                 self.alerta.destroy()
 
             ttk.Button(panel, text="Ver bandeja de revisión", command=ver_revision).pack()

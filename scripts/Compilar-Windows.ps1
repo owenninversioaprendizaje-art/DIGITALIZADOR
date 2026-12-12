@@ -26,8 +26,24 @@ if (Test-Path -LiteralPath $paquete) {
 }
 try {
     & (Join-Path $PSScriptRoot "Preparar-OCR-Windows.ps1") -Destino $ocr -Temporal $prueba.FullName
-    $ejecutable = Join-Path $paquete "Digitalizador.exe"
-    Copy-Item -LiteralPath ".\dist\Digitalizador.exe" -Destination $ejecutable
+    Copy-Item -LiteralPath ".\dist\Digitalizador.exe" -Destination $paquete
+    $inno = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    $compilador = if ($inno) { $inno.Source } else { Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
+    if (-not (Test-Path -LiteralPath $compilador)) {
+        throw "Falta el compilador de Inno Setup 6."
+    }
+    & $compilador (Join-Path $PSScriptRoot "Digitalizador.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "No se pudo generar el instalador."
+    }
+    $instalador = Join-Path (Get-Location) "dist\instalador\Instalar-Digitalizador.exe"
+    $instalado = Join-Path $prueba.FullName "App instalada"
+    $opciones = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $instalado + '"'
+    $setup = Start-Process -FilePath $instalador -ArgumentList $opciones -Wait -PassThru
+    $ejecutable = Join-Path $instalado "Digitalizador.exe"
+    if ($setup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $ejecutable)) {
+        throw "La prueba de instalación falló."
+    }
     Ejecutar-Python @("-m", "tests.verificar_paquete_windows", "preparar", $prueba.FullName)
     $proceso = Start-Process -FilePath $ejecutable -ArgumentList $argumentos -PassThru
     if (-not $proceso.WaitForExit(90000)) {
@@ -38,7 +54,14 @@ try {
         throw "El ejecutable no completó el flujo de prueba."
     }
     Ejecutar-Python @("-m", "tests.verificar_paquete_windows", "verificar", $prueba.FullName)
-    Get-FileHash $ejecutable -Algorithm SHA256
+    Get-FileHash $instalador -Algorithm SHA256
+    $desinstalador = Get-ChildItem -LiteralPath $instalado -File -Filter "unins*.exe" | Select-Object -First 1
+    if ($desinstalador) {
+        $desinstalacion = Start-Process -FilePath $desinstalador.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+        if ($desinstalacion.ExitCode -ne 0) {
+            throw "La prueba de desinstalación falló."
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $prueba.FullName -Recurse -Force
 }

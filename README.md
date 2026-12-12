@@ -19,6 +19,10 @@ La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `
 - [Manual de usuario](manuales/Manual-de-usuario.md)
 - [Manual técnico](manuales/Manual-tecnico.md)
 
+## Instalar y configurar
+
+Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en español. Abra **Palabras clave** para agregar etiquetas a los cuatro campos del expediente o incorporar campos adicionales. Consulte estos últimos al seleccionar un PDF. La bitácora registra el número y el nombre.
+
 ## Ejecutar desde el código
 
 ```powershell
@@ -29,6 +33,6 @@ py -3.12 -m venv .venv
 
 ## Compilar en Windows x64
 
-Con Python 3.12 x64 y 7-Zip instalados, ejecute `powershell -File scripts/Compilar-Windows.ps1`. El paquete se genera en `dist/paquete`, con `Digitalizador.exe` y la carpeta `ocr`. El flujo **Ejecutable de Windows** compila y verifica ese paquete en GitHub Actions. Para usarlo, extraiga el ZIP completo y abra el ejecutable. El OCR en español viene incluido. El escáner o la impresora multifunción debe poder generar un PDF por expediente.
+Con Python 3.12 x64 y 7-Zip e Inno Setup 6 instalados, ejecute `powershell -File scripts/Compilar-Windows.ps1`. El instalador se genera en `dist/instalador/Instalar-Digitalizador.exe`. El flujo **Ejecutable de Windows** compila y verifica ese paquete en GitHub Actions. Para usarlo, extraiga el ZIP completo y abra el ejecutable. El OCR en español viene incluido. El escáner o la impresora multifunción debe poder generar un PDF por expediente.
 
 Las pruebas se ejecutan con `python -m unittest discover -s tests -v`.
