@@ -23,3 +23,38 @@ jobs:
           name: DIGITALIZADOR-Instalador-x64
           path: dist/instalador/Instalar-Digitalizador.exe
           if-no-files-found: error
+
+  publicar:
+    name: Publicar instalador y PDF de prueba
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DIGITALIZADOR-Instalador-x64
+          path: dist/publicacion
+      - name: Crear versión descargable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path scripts/Digitalizador.iss -Pattern '^AppVersion=(.+)$').Matches[0].Groups[1].Value
+          $tag = "v$version-build-$($env:GITHUB_SHA.Substring(0, 8))"
+          gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+              Write-Host "La versión $tag ya está publicada."
+              exit 0
+          }
+          $installer = "dist/publicacion/Instalar-Digitalizador.exe"
+          $examples = "dist/publicacion/Ejemplos-Digitalizador.zip"
+          Compress-Archive -Path "ejemplos/*.pdf" -DestinationPath $examples
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Instalar-Digitalizador.exe" | Set-Content "dist/publicacion/SHA256SUMS.txt" -Encoding ascii
+          gh release create $tag $installer $examples "dist/publicacion/SHA256SUMS.txt" `
+            --target $env:GITHUB_SHA --title "DIGITALIZADOR $version ($($env:GITHUB_SHA.Substring(0, 8)))" `
+            --notes "Instalador de Windows x64 con OCR en español y cinco PDF ficticios para probar." --latest
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar la versión $tag." }

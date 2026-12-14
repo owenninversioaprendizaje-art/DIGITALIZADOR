@@ -9,3 +9,5 @@ dist/
 *.xlsx
 *.xlsm
 *.sqlite3*
+
+!ejemplos/*.pdf

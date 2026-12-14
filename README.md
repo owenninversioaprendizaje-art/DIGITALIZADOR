@@ -19,11 +19,20 @@ La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `
 - [Manual de usuario](manuales/Manual-de-usuario.md)
 - [Manual técnico](manuales/Manual-tecnico.md)
 
+## Descargar para Windows
+
+- [Instalar-Digitalizador.exe](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases/latest/download/Instalar-Digitalizador.exe)
+- [Cinco PDF de prueba](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases/latest/download/Ejemplos-Digitalizador.zip)
+
+Cada cambio publicado en `main` genera una descarga permanente en [Releases](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases) si el instalador pasa la prueba de Windows.
+
 ## Instalar y configurar
 
 Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en español. Abra **Palabras clave** para agregar etiquetas a los cuatro campos del expediente o incorporar campos adicionales. Consulte estos últimos al seleccionar un PDF. La bitácora registra el número y el nombre.
 
 En **Configurar rutas**, agrega las carpetas de entrada y selecciona el destino. En el destino se crean las carpetas de los afiliados y `bitacora.xlsx` cuando se registra el primer expediente. El programa recuerda estas rutas al reiniciar.
+
+Copia los cinco PDF de `ejemplos/` a la carpeta de entrada para probar. La aplicación retira las copias de esa carpeta al incorporarlas. Con un destino nuevo, el resultado esperado son cinco carpetas de afiliados y cinco filas en `bitacora.xlsx`, además de los encabezados.
 
 ## Ejecutar desde el código
 
