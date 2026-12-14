@@ -12,10 +12,11 @@ import pymupdf
 
 ACCIONES = {"apertura": "Apertura", "actualizacion": "Actualización"}
 CUENTAS = {"APORTACIONES": "Aportaciones", "AHORROS": "Ahorros", "CREDITOS": "Créditos"}
+NOMBRE_INVALIDO = "Nombre y apellidos ausentes o inválidos."
 NOMBRE_CORTO = "Confirme que el cliente tiene un solo nombre y un apellido."
 ETIQUETAS = {
     "codigo": r"(?:(?:codigo|numero|n[.°ºo]+|id)\s+(?:de(?:l)?\s+)?(?:afiliad[oa]|cliente)|afiliad[oa]\s+(?:n[.°ºo]+|codigo|numero))",
-    "nombre": r"(?:nombre\s+(?:completo|y\s+apellidos)|nombres?\s+y\s+apellidos)",
+    "nombre": r"(?:nombre\s+(?:complet[oe]|y\s+apellidos)|nombres?\s+y\s+apellidos)",
     "tipo": r"(?:tipo\s+(?:de\s+)?(?:accion|registro|tramite|operacion)|tramite\s+solicitado|accion|tramite)",
     "cuenta": r"(?:tipo\s+de\s+cuenta|producto(?:\s+de\s+cooperativa)?)",
     "fecha": r"fecha(?:\s+(?:del|de(?:\s+la)?)\s+(?:accion|registro|tramite|operacion|apertura|actualizacion|credito))?",
@@ -108,9 +109,15 @@ def clasificar_cuenta(valor):
     }.get(opcion, "")
 
 
+def limpiar_nombre(valor):
+    nombre = unicodedata.normalize("NFC", " ".join(valor.split()))
+    # Las versiones anteriores podían dejar parte de la etiqueta en el campo.
+    return re.sub(r"^(?:nombre\s+)?complet[oe]\s*:\s*", "", nombre, flags=re.IGNORECASE)
+
+
 def validar(datos: Datos, confirmado=False) -> Lectura:
     codigo = datos.codigo.strip().upper()
-    nombre = unicodedata.normalize("NFC", " ".join(datos.nombre.split()))
+    nombre = limpiar_nombre(datos.nombre)
     tipo = normalizar(" ".join(datos.tipo.split()))
     tipo = next((clave for clave, patron in TIPOS.items() if re.fullmatch(patron, tipo)), tipo)
     cuenta = clasificar_cuenta(datos.cuenta) or " ".join(datos.cuenta.split())
@@ -121,7 +128,7 @@ def validar(datos: Datos, confirmado=False) -> Lectura:
     if (len(nombre.split()) < 2 or len(nombre) > 120
         or not all(c.isalpha() or c in " .'-’" for c in nombre)
         or any(not any(c.isalpha() for c in palabra) for palabra in nombre.split())):
-        avisos.append("Nombre y apellidos ausentes o inválidos.")
+        avisos.append(NOMBRE_INVALIDO)
     elif len(nombre.split()) == 2 and not confirmado:
         avisos.append(NOMBRE_CORTO)
     if tipo not in ACCIONES:

@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 
 import pymupdf
 
-from .extraccion import ACCIONES, CUENTAS, Datos, abrir_pdf
+from .extraccion import ACCIONES, CUENTAS, NOMBRE_CORTO, NOMBRE_INVALIDO, Datos, abrir_pdf, validar
 from .flujo import Flujo, adicionales_sin_cuenta, datos_expediente
 from .pantalla_palabras import PantallaPalabras
 from .pantalla_rutas import PantallaRutas
@@ -284,12 +284,16 @@ class Ventana:
         form = ttk.Frame(panel)
         form.pack(side="left", fill="both", expand=True)
         ttk.Label(form, text=fila["archivo"], font=("Segoe UI", 12, "bold"), wraplength=320).pack(anchor="w")
-        ttk.Label(form, text=fila["observacion"], wraplength=320).pack(anchor="w", pady=(5, 10))
+        datos_actuales = datos_expediente(fila)
+        observacion = fila["observacion"]
+        if datos_actuales.nombre != fila["nombre"] and NOMBRE_CORTO in validar(datos_actuales).observaciones:
+            observacion = observacion.replace(NOMBRE_INVALIDO, NOMBRE_CORTO)
+        ttk.Label(form, text=observacion, wraplength=320).pack(anchor="w", pady=(5, 10))
         variables = {}
         for campo, titulo in (("codigo", "Código de afiliado"), ("nombre", "Nombre y apellidos"),
                               ("tipo", "Acción"), ("cuenta", "Tipo de cuenta"), ("fecha", "Fecha · DD/MM/AAAA")):
             opciones = {"tipo": ACCIONES, "cuenta": CUENTAS}.get(campo)
-            valor = getattr(datos_expediente(fila), campo)
+            valor = getattr(datos_actuales, campo)
             if opciones:
                 valor = opciones.get(valor, "")
             variable = variables[campo] = tk.StringVar(value=valor)

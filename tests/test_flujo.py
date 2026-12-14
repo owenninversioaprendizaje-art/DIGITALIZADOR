@@ -229,6 +229,22 @@ class FlujoTests(unittest.TestCase):
         self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"revision", "completado"})
         self.assertEqual(len(list(self.config.expedientes.iterdir())), 1)
 
+    def test_etiqueta_nombre_complete_no_se_incorpora_al_nombre(self):
+        ruta = self.config.entradas[0] / "etiqueta.pdf"
+        crear_pdf(ruta, (PORTADA[0], "Nombre complete: ANA MOLINA", *PORTADA[2:]))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        self.assertEqual(fila["nombre"], "ANA MOLINA")
+        self.assertIn("un solo nombre y un apellido", fila["observacion"])
+        self.flujo.corregir(fila["id"], Datos("000042", "complete: ANA MOLINA", "Apertura", "05/12/2026", "Ahorros"))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "completado")
+        self.assertEqual(fila["nombre"], "ANA MOLINA")
+        self.assertEqual(Path(fila["destino"]).name, "000042 - ANA MOLINA - APERTURA - 2026-12-05.pdf")
+        self.assertEqual(self.bitacora()[1:], [("000042", "ANA MOLINA")])
+
     def test_nombre_corto_se_archiva_al_confirmar_y_preserva_original(self):
         original = self.escanear("corto.pdf", ("Código de cliente: 000042", "Nombre completo: Ana Molina", *PORTADA[2:]))
         respaldo = original.read_bytes()

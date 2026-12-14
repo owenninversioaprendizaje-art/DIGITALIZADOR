@@ -12,7 +12,7 @@ from pathlib import Path
 from .bitacora import firma, registrar
 from .extraccion import (
     ACCIONES, CUENTAS, PALABRAS_INICIALES, Datos, Lectura, abrir_pdf, clasificar_cuenta, encabezados,
-    extraer, normalizar, palabras_compatibles, validar,
+    extraer, limpiar_nombre, normalizar, palabras_compatibles, validar,
 )
 
 
@@ -61,7 +61,8 @@ def huella(ruta: Path) -> str:
 
 def datos_expediente(fila):
     cuenta = fila["cuenta"] or json.loads(fila["adicionales"]).get("Tipo de cuenta", "")
-    return Datos(fila["codigo"], fila["nombre"], fila["tipo"], fila["fecha"], clasificar_cuenta(cuenta) or cuenta)
+    return Datos(fila["codigo"], limpiar_nombre(fila["nombre"]), fila["tipo"], fila["fecha"],
+                 clasificar_cuenta(cuenta) or cuenta)
 
 
 def adicionales_sin_cuenta(fila):
