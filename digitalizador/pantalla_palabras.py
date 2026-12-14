@@ -33,7 +33,7 @@ class PantallaPalabras(tk.Toplevel):
 
         extras = ttk.LabelFrame(panel, text="Campos adicionales", padding=12)
         extras.pack(fill="both", expand=True, pady=10)
-        ttk.Label(extras, text="Ejemplo: Tipo de cuenta → Producto de cooperativa, Producto").pack(anchor="w")
+        ttk.Label(extras, text="Ejemplo: Agencia → Sucursal, Oficina").pack(anchor="w")
         self.tabla = ttk.Treeview(extras, columns=("campo", "palabras"), show="headings", height=3, selectmode="browse")
         self.tabla.heading("campo", text="Campo")
         self.tabla.heading("palabras", text="Etiquetas que buscará")

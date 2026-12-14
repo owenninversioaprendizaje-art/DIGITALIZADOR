@@ -1,4 +1,3 @@
-import json
 import os
 import queue
 import subprocess
@@ -10,8 +9,8 @@ from tkinter import messagebox, ttk
 
 import pymupdf
 
-from .extraccion import CATEGORIAS, Datos, abrir_pdf
-from .flujo import Flujo
+from .extraccion import ACCIONES, CUENTAS, Datos, abrir_pdf
+from .flujo import Flujo, adicionales_sin_cuenta, datos_expediente
 from .pantalla_palabras import PantallaPalabras
 from .pantalla_rutas import PantallaRutas
 
@@ -210,7 +209,7 @@ class Ventana:
             if clave not in visibles:
                 self.lista.delete(clave)
         for indice, (clave, fila) in enumerate(visibles.items()):
-            valores = (fila["archivo"], fila["codigo"], fila["nombre"], CATEGORIAS.get(fila["tipo"], ""),
+            valores = (fila["archivo"], fila["codigo"], fila["nombre"], ACCIONES.get(fila["tipo"], fila["tipo"]),
                        fila["fecha"], ESTADOS[fila["estado"]])
             if self.lista.exists(clave):
                 self.lista.item(clave, values=valores, tags=(fila["estado"],))
@@ -229,7 +228,9 @@ class Ventana:
         self.releer_boton.configure(state=modo)
         self.retirar_boton.configure(state=modo)
         self.pdf_boton.configure(state="normal" if fila else "disabled")
-        adicionales = json.loads(fila["adicionales"]) if fila else {}
+        adicionales = adicionales_sin_cuenta(fila) if fila else {}
+        if fila and (cuenta := datos_expediente(fila).cuenta):
+            adicionales = {"Tipo de cuenta": CUENTAS.get(cuenta, cuenta), **adicionales}
         datos = "  ·  ".join(f"{campo}: {valor}" for campo, valor in adicionales.items())
         aviso = fila["observacion"] if fila else "Seleccione un expediente para ver sus datos."
         self.detalle.set("\n".join(filter(None, (aviso, datos))))
@@ -286,12 +287,15 @@ class Ventana:
         ttk.Label(form, text=fila["observacion"], wraplength=320).pack(anchor="w", pady=(5, 10))
         variables = {}
         for campo, titulo in (("codigo", "Código de afiliado"), ("nombre", "Nombre y apellidos"),
-                              ("tipo", "Tipo de registro"), ("fecha", "Fecha · DD/MM/AAAA")):
-            valor = CATEGORIAS.get(fila[campo], "") if campo == "tipo" else fila[campo]
+                              ("tipo", "Acción"), ("cuenta", "Tipo de cuenta"), ("fecha", "Fecha · DD/MM/AAAA")):
+            opciones = {"tipo": ACCIONES, "cuenta": CUENTAS}.get(campo)
+            valor = getattr(datos_expediente(fila), campo)
+            if opciones:
+                valor = opciones.get(valor, "")
             variable = variables[campo] = tk.StringVar(value=valor)
             ttk.Label(form, text=titulo).pack(anchor="w")
-            if campo == "tipo":
-                ttk.Combobox(form, textvariable=variable, values=list(CATEGORIAS.values()), state="readonly").pack(fill="x", pady=(0, 5))
+            if opciones:
+                ttk.Combobox(form, textvariable=variable, values=list(opciones.values()), state="readonly").pack(fill="x", pady=(0, 5))
             else:
                 ttk.Entry(form, textvariable=variable, width=38).pack(fill="x", pady=(0, 5))
         ttk.Button(form, text="Abrir PDF completo", command=lambda: self.abrir(self.ruta(fila))).pack(anchor="w", pady=6)
@@ -302,7 +306,7 @@ class Ventana:
             datos = Datos(**{campo: variable.get() for campo, variable in variables.items()})
             self.ordenes.put(("guardar", fila["id"], datos))
 
-        adicionales = json.loads(fila["adicionales"])
+        adicionales = adicionales_sin_cuenta(fila)
         if adicionales:
             texto = "\n".join(f"{campo}: {valor}" for campo, valor in adicionales.items())
             ttk.Label(form, text=texto, wraplength=310).pack(anchor="w", pady=(2, 6))

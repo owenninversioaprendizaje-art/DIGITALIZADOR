@@ -11,7 +11,8 @@ from pathlib import Path
 
 from .bitacora import firma, registrar
 from .extraccion import (
-    CATEGORIAS, PALABRAS_INICIALES, Datos, Lectura, abrir_pdf, encabezados, extraer, normalizar, validar,
+    ACCIONES, CUENTAS, PALABRAS_INICIALES, Datos, Lectura, abrir_pdf, clasificar_cuenta, encabezados,
+    extraer, normalizar, palabras_compatibles, validar,
 )
 
 
@@ -58,6 +59,17 @@ def huella(ruta: Path) -> str:
         return hashlib.file_digest(documento, "sha256").hexdigest()
 
 
+def datos_expediente(fila):
+    cuenta = fila["cuenta"] or json.loads(fila["adicionales"]).get("Tipo de cuenta", "")
+    return Datos(fila["codigo"], fila["nombre"], fila["tipo"], fila["fecha"], clasificar_cuenta(cuenta) or cuenta)
+
+
+def adicionales_sin_cuenta(fila):
+    adicionales = json.loads(fila["adicionales"])
+    adicionales.pop("Tipo de cuenta", None)
+    return adicionales
+
+
 def publicar(temporal: Path, destino: Path):
     os.replace(temporal, destino)
     if os.name != "nt":
@@ -89,6 +101,7 @@ class Flujo:
         self.config = config
         self.revision = config.raiz / "revision"
         self.observados = {}
+        self.incorporados = {}
         self.aviso = ""
         self.proximo_excel = 0
         config.raiz.mkdir(parents=True, exist_ok=True)
@@ -115,9 +128,11 @@ class Flujo:
                 columnas = {fila["name"] for fila in self.db.execute("PRAGMA table_info(registros)")}
                 if "adicionales" not in columnas:
                     self.db.execute("ALTER TABLE registros ADD COLUMN adicionales TEXT NOT NULL DEFAULT '{}'")
+                if "cuenta" not in columnas:
+                    self.db.execute("ALTER TABLE registros ADD COLUMN cuenta TEXT NOT NULL DEFAULT ''")
                 self.db.execute("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)")
             guardado = self.db.execute("SELECT valor FROM ajustes WHERE clave='palabras'").fetchone()
-            self.palabras = json.loads(guardado["valor"]) if guardado else PALABRAS_INICIALES
+            self.palabras = palabras_compatibles(json.loads(guardado["valor"])) if guardado else PALABRAS_INICIALES
             guardado = self.db.execute("SELECT valor FROM ajustes WHERE clave='rutas'").fetchone()
             if guardado and config.usar_rutas_guardadas:
                 rutas = json.loads(guardado["valor"])
@@ -164,8 +179,10 @@ class Flujo:
                                          "destino": str(candidata.expedientes)}, ensure_ascii=False),))
         self.config = candidata
         self.observados.clear()
+        self.incorporados.clear()
 
     def configurar_palabras(self, palabras):
+        palabras = palabras_compatibles(palabras)
         encabezados(palabras)
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('palabras', ?)",
@@ -206,6 +223,8 @@ class Flujo:
                     if not actual:
                         continue
                     visibles.add(ruta)
+                    if self.incorporados.get(ruta) == actual:
+                        continue
                     anterior, desde = self.observados.get(ruta, (None, ahora))
                     if anterior != actual:
                         self.observados[ruta] = actual, ahora
@@ -214,10 +233,12 @@ class Flujo:
                             archivo.seek(max(0, actual[2] - 2048))
                             terminado = b"%%EOF" in archivo.read()
                         if terminado or ahora - desde >= max(30, self.config.espera):
-                            self.recibir(ruta, actual)
+                            if self.recibir(ruta, actual):
+                                self.incorporados[ruta] = actual
                 except OSError as error:
                     self.aviso = f"No se puede incorporar {ruta.name}. {error}"
         self.observados = {ruta: estado for ruta, estado in self.observados.items() if ruta in visibles}
+        self.incorporados = {ruta: estado for ruta, estado in self.incorporados.items() if ruta in visibles}
 
         for fila in self.pendientes("recibido"):
             id_pdf = fila["id"]
@@ -251,8 +272,7 @@ class Flujo:
                     publicar(temporal, copia)
                 with self.db:
                     self.db.execute("INSERT OR IGNORE INTO registros (id, archivo) VALUES (?, ?)", (id_pdf, origen.name))
-            if firma(origen) == anterior:
-                origen.unlink()
+            return True
         finally:
             temporal.unlink(missing_ok=True)
 
@@ -261,8 +281,8 @@ class Flujo:
         with self.db:
             self.db.execute(
                 """UPDATE registros SET codigo=?, nombre=?, tipo=?, fecha=?, fuente=?,
-                   estado=?, observacion=?, destino='', adicionales=? WHERE id=?""",
-                (datos.codigo, datos.nombre, datos.tipo, datos.fecha, lectura.fuente, estado, razon, json.dumps(lectura.adicionales, ensure_ascii=False), id_pdf),
+                   estado=?, observacion=?, destino='', adicionales=?, cuenta=? WHERE id=?""",
+                (datos.codigo, datos.nombre, datos.tipo, datos.fecha, lectura.fuente, estado, razon, json.dumps(lectura.adicionales, ensure_ascii=False), datos.cuenta, id_pdf),
             )
 
     def resolver_destino(self, id_pdf, datos):
@@ -286,7 +306,14 @@ class Flujo:
                 raise ValueError("El nombre difiere del expediente que ya usa ese código.")
         else:
             afiliado = self.config.expedientes / f"{datos.codigo} - {datos.nombre}"
-        return afiliado / datos.tipo / f"{datos.fecha}_{id_pdf[:20]}.pdf"
+        carpeta = afiliado / datos.cuenta
+        base = f"{datos.codigo} - {datos.nombre} - {ACCIONES[datos.tipo].upper()} - {datos.fecha}"
+        destino = carpeta / f"{base}.pdf"
+        if destino.is_symlink():
+            raise ValueError("El destino del PDF es un enlace.")
+        if destino.is_file() and huella(destino) != id_pdf:
+            destino = carpeta / f"{base} - {id_pdf[:16]}.pdf"
+        return destino
 
     def releer(self, id_pdf):
         fila = self.db.execute("SELECT id FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
@@ -300,7 +327,7 @@ class Flujo:
         fila = self.db.execute("SELECT adicionales FROM registros WHERE id=? AND estado='revision'", (id_pdf,)).fetchone()
         if not fila:
             raise ValueError("Este PDF ya no está pendiente de revisión.")
-        lectura = validar(datos)
+        lectura = validar(datos, confirmado=True)
         if lectura.observaciones:
             raise ValueError("\n".join(lectura.observaciones))
         try:
@@ -309,7 +336,13 @@ class Flujo:
         except (RuntimeError, ValueError, OSError):
             raise ValueError("El PDF no se puede abrir. Vuelva a escanear el expediente.") from None
         self.resolver_destino(id_pdf, lectura.datos)
-        self.guardar_lectura(id_pdf, Lectura(lectura.datos, fuente="Revisión manual", adicionales=json.loads(fila["adicionales"])), "archivar")
+        self.guardar_lectura(id_pdf, Lectura(lectura.datos, fuente="Revisión manual", adicionales=adicionales_sin_cuenta(fila)), "archivar")
+
+        archivado = self.db.execute("SELECT * FROM registros WHERE id=?", (id_pdf,)).fetchone()
+        self.archivar(archivado)
+        estado = self.db.execute("SELECT estado, observacion FROM registros WHERE id=?", (id_pdf,)).fetchone()
+        if estado["estado"] == "revision":
+            raise ValueError(estado["observacion"])
 
     def descartar(self, id_pdf):
         with self.db:
@@ -317,12 +350,15 @@ class Flujo:
 
     def archivar(self, fila):
         id_pdf = fila["id"]
-        datos = Datos(fila["codigo"], fila["nombre"], fila["tipo"], fila["fecha"])
+        lectura = validar(datos_expediente(fila), confirmado=True)
+        datos = lectura.datos
         temporal = None
         try:
+            if lectura.observaciones:
+                raise ValueError("\n".join(lectura.observaciones))
             destino = self.resolver_destino(id_pdf, datos)
             afiliado = destino.parent.parent
-            for carpeta in (afiliado, *(afiliado / categoria for categoria in CATEGORIAS)):
+            for carpeta in (afiliado, *(afiliado / categoria for categoria in CUENTAS)):
                 if carpeta.is_symlink():
                     raise ValueError("El expediente contiene un enlace.")
                 carpeta.mkdir(exist_ok=True)
@@ -339,7 +375,7 @@ class Flujo:
             with self.db:
                 self.db.execute("UPDATE registros SET estado='excel', destino=? WHERE id=?", (str(destino), id_pdf))
         except (OSError, ValueError) as error:
-            self.guardar_lectura(id_pdf, Lectura(datos, fuente=fila["fuente"], adicionales=json.loads(fila["adicionales"])), "revision", str(error))
+            self.guardar_lectura(id_pdf, Lectura(datos, fuente=fila["fuente"], adicionales=adicionales_sin_cuenta(fila)), "revision", str(error))
         finally:
             if temporal:
                 temporal.unlink(missing_ok=True)

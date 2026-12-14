@@ -1,6 +1,5 @@
 """Crea una entrada rasterizada y verifica el resultado del ejecutable empaquetado."""
 import argparse
-import json
 import sqlite3
 from pathlib import Path
 
@@ -31,10 +30,10 @@ def main():
         entrada.write_bytes(original.read_bytes())
         return
     afiliado = destino / "000042 - Ana María Molina"
-    assert {ruta.name for ruta in afiliado.iterdir()} == {"apertura", "actualizacion", "creditos"}
-    pdf, = (afiliado / "apertura").glob("*.pdf")
+    assert {ruta.name for ruta in afiliado.iterdir()} == {"AHORROS", "APORTACIONES", "CREDITOS"}
+    pdf = afiliado / "AHORROS" / "000042 - Ana María Molina - APERTURA - 2026-12-09.pdf"
     assert pdf.read_bytes() == original.read_bytes()
-    assert not entrada.exists()
+    assert entrada.read_bytes() == original.read_bytes()
     assert not (datos / "bitacora.xlsx").exists()
     with (destino / "bitacora.xlsx").open("rb") as archivo:
         libro = load_workbook(archivo)
@@ -46,12 +45,12 @@ def main():
             libro.close()
     conexion = sqlite3.connect(datos / "control.sqlite3")
     try:
-        fuente, estado, adicionales = conexion.execute("SELECT fuente, estado, adicionales FROM registros").fetchone()
+        fuente, estado, cuenta = conexion.execute("SELECT fuente, estado, cuenta FROM registros").fetchone()
         assert (fuente, estado) == ("OCR", "completado")
-        assert json.loads(adicionales) == {"Tipo de cuenta": "AHORRO"}
+        assert cuenta == "AHORROS"
     finally:
         conexion.close()
-    print("Instalación, rutas guardadas, OCR en español, campos adicionales y bitácora verificados.")
+    print("Instalación, rutas guardadas, OCR en español, clasificación, copia intacta y bitácora verificados.")
 
 
 if __name__ == "__main__":

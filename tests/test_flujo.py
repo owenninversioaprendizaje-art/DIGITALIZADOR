@@ -1,4 +1,3 @@
-import json
 import shutil
 import tempfile
 import unittest
@@ -19,6 +18,7 @@ PORTADA = (
     "Nombre y apellidos: Ana Maria Molina",
     "Tipo de registro: Apertura",
     "Fecha de registro: 05/12/2026",
+    "Tipo de cuenta: Ahorro",
 )
 
 
@@ -129,7 +129,7 @@ class FlujoTests(unittest.TestCase):
         lectura = extraer(ruta, "tesseract", "eng", 75)
         self.assertEqual(lectura.fuente, "Texto PDF")
         self.assertEqual(lectura.observaciones, ())
-        self.assertEqual(lectura.datos, Datos("000042", "Ana María Molina", "apertura", "2026-12-09"))
+        self.assertEqual(lectura.datos, Datos("000042", "Ana María Molina", "apertura", "2026-12-09", "AHORROS"))
 
     def test_codigos_distintos_en_columnas_requieren_revision(self):
         ruta = self.config.entradas[0] / "conflicto.pdf"
@@ -158,14 +158,14 @@ class FlujoTests(unittest.TestCase):
         self.flujo.configurar_palabras(palabras)
         self.flujo.close()
         self.flujo = Flujo(self.config)
-        self.assertEqual(self.flujo.palabras, palabras)
+        self.assertEqual(self.flujo.palabras, {"nombre": ["Socio titular"], "cuenta": ["Producto"]})
         ruta = self.config.entradas[0] / "personalizada.pdf"
         crear_pdf(ruta, columnas=True, etiqueta_nombre="SOCIO TITULAR")
         self.procesar()
         fila, = self.flujo.registros()
         self.assertEqual(fila["estado"], "completado")
         self.assertEqual(fila["nombre"], "Ana María Molina")
-        self.assertEqual(json.loads(fila["adicionales"]), {"Tipo de cuenta": "AHORRO"})
+        self.assertEqual(fila["cuenta"], "AHORROS")
         self.assertEqual(self.bitacora()[1:], [("000042", "Ana María Molina")])
 
     def test_etiquetas_duplicadas_dejan_configuracion_anterior(self):
@@ -176,20 +176,20 @@ class FlujoTests(unittest.TestCase):
 
     def test_ambas_entradas_un_expediente_y_una_fila(self):
         respaldo = self.escanear("apertura.pdf").read_bytes()
-        self.escanear("credito.pdf", (*PORTADA[:2], "Tipo de registro: Crédito", PORTADA[3]), entrada=1)
+        self.escanear("credito.pdf", (*PORTADA[:2], "Tipo de registro: Apertura", PORTADA[3], "Tipo de cuenta: Crédito"), entrada=1)
         self.procesar()
         self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"completado"})
         afiliado = self.config.expedientes / "000042 - Ana Maria Molina"
-        self.assertEqual({ruta.name for ruta in afiliado.iterdir()}, {"apertura", "actualizacion", "creditos"})
-        self.assertEqual(next((afiliado / "apertura").iterdir()).read_bytes(), respaldo)
-        self.assertTrue(list((afiliado / "creditos").glob("*.pdf")))
+        self.assertEqual({ruta.name for ruta in afiliado.iterdir()}, {"AHORROS", "APORTACIONES", "CREDITOS"})
+        self.assertEqual(next((afiliado / "AHORROS").iterdir()).read_bytes(), respaldo)
+        self.assertTrue(list((afiliado / "CREDITOS").glob("*.pdf")))
         self.assertEqual(self.bitacora(), [
             ("Código de afiliado", "Nombre y apellidos"), ("000042", "Ana Maria Molina"),
         ])
         repetido = self.config.entradas[1] / "repetido.pdf"
         repetido.write_bytes(respaldo)
         self.procesar()
-        self.assertFalse(repetido.exists())
+        self.assertEqual(repetido.read_bytes(), respaldo)
         self.assertEqual(len(self.flujo.registros()), 2)
 
     def test_revision_y_correccion(self):
@@ -200,12 +200,12 @@ class FlujoTests(unittest.TestCase):
         self.assertTrue(self.flujo.ruta_revision(fila["id"]).exists())
         self.assertFalse(self.config.excel.exists())
         with self.assertRaises(ValueError):
-            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "31/02/2026"))
-        self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "06/12/2026"))
+            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "31/02/2026", "APORTACIONES"))
+        self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "actualizacion", "06/12/2026", "APORTACIONES"))
         self.procesar()
         fila, = self.flujo.registros()
         self.assertEqual(fila["estado"], "completado")
-        self.assertEqual(Path(fila["destino"]).parent.name, "actualizacion")
+        self.assertEqual(Path(fila["destino"]).parent.name, "APORTACIONES")
 
     def test_pendiente_excel_se_recupera_al_reiniciar(self):
         self.escanear("apertura.pdf")
@@ -229,6 +229,51 @@ class FlujoTests(unittest.TestCase):
         self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"revision", "completado"})
         self.assertEqual(len(list(self.config.expedientes.iterdir())), 1)
 
+    def test_nombre_corto_se_archiva_al_confirmar_y_preserva_original(self):
+        original = self.escanear("corto.pdf", ("Código de cliente: 000042", "Nombre completo: Ana Molina", *PORTADA[2:]))
+        respaldo = original.read_bytes()
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        self.assertIn("un solo nombre y un apellido", fila["observacion"])
+        self.flujo.corregir(fila["id"], Datos("000042", "Ana Molina", "Apertura", "05/12/2026", "Ahorros"))
+        self.procesar()
+        fila, = self.flujo.registros()
+        destino = Path(fila["destino"])
+        self.assertEqual(fila["estado"], "completado")
+        self.assertEqual(destino.parent.name, "AHORROS")
+        self.assertEqual(destino.name, "000042 - Ana Molina - APERTURA - 2026-12-05.pdf")
+        self.assertEqual(original.read_bytes(), respaldo)
+        self.assertEqual(destino.read_bytes(), respaldo)
+        self.assertEqual(self.bitacora()[1:], [("000042", "Ana Molina")])
+        self.flujo.close()
+        self.flujo = Flujo(self.config)
+        self.procesar()
+        self.assertEqual(len(self.flujo.registros()), 1)
+
+    def test_dos_pdf_mismo_nombre_final_no_se_sobrescriben(self):
+        primero = self.escanear("primero.pdf")
+        with pymupdf.open(primero) as original:
+            original.new_page().insert_text((55, 80), "Anexo distinto")
+            segundo = primero.with_name("segundo.pdf")
+            original.save(segundo)
+        originales = {primero.read_bytes(), segundo.read_bytes()}
+        self.procesar()
+        archivos = list((self.config.expedientes / "000042 - Ana Maria Molina" / "AHORROS").glob("*.pdf"))
+        self.assertEqual({archivo.read_bytes() for archivo in archivos}, originales)
+        self.assertEqual(len(archivos), 2)
+        self.assertIn("000042 - Ana Maria Molina - APERTURA - 2026-12-05.pdf", {a.name for a in archivos})
+        self.assertEqual([f["estado"] for f in self.flujo.registros()], ["completado", "completado"])
+        self.assertTrue(primero.exists() and segundo.exists())
+
+    def test_credito_sin_accion_requiere_revision(self):
+        self.escanear("credito.pdf", (*PORTADA[:2], "Tipo de trámite: Crédito", PORTADA[3], "Tipo de cuenta: Crédito"))
+        self.procesar()
+        fila, = self.flujo.registros()
+        self.assertEqual(fila["estado"], "revision")
+        self.assertEqual(fila["cuenta"], "CREDITOS")
+        self.assertIn("Seleccione Apertura o Actualización", fila["observacion"])
+
     def test_preserva_libro_existente(self):
         libro = Workbook()
         libro.active.append(["Nombre completo", "Otra columna", "Código"])
@@ -250,7 +295,7 @@ class FlujoTests(unittest.TestCase):
         fila, = self.flujo.registros()
         self.assertEqual(fila["estado"], "revision")
         with self.assertRaisesRegex(ValueError, "Vuelva a escanear"):
-            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "apertura", "06/12/2026"))
+            self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "apertura", "06/12/2026", "AHORROS"))
         self.flujo.descartar(fila["id"])
         self.assertEqual(self.flujo.registros()[0]["estado"], "descartado")
         self.assertTrue(self.flujo.ruta_revision(fila["id"]).exists())
@@ -262,7 +307,7 @@ class FlujoTests(unittest.TestCase):
         lectura = extraer(ruta, "tesseract", "eng", 75)
         self.assertEqual(lectura.fuente, "OCR")
         self.assertEqual(lectura.observaciones, ())
-        self.assertEqual(lectura.datos, Datos("000042", "Ana Maria Molina", "apertura", "2026-12-05"))
+        self.assertEqual(lectura.datos, Datos("000042", "Ana Maria Molina", "apertura", "2026-12-05", "AHORROS"))
 
     def test_confianza_baja_y_fecha_ambigua(self):
         portada = [(texto, 100) for texto in PORTADA]

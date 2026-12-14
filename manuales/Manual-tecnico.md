@@ -10,7 +10,7 @@ Aplicación de escritorio en Python 3.12 con Tkinter. Un trabajador vigila las e
 - `digitalizador/bitacora.py` escribe número y nombre con una fila por código, conservando los ceros iniciales.
 - `digitalizador/interfaz.py` contiene la bandeja, el editor y la comunicación con el trabajador.
 
-El flujo persiste estados de recibido, revisión, archivado pendiente, Excel pendiente, completado y retirado. La entrada se retira después de obtener una copia de trabajo y registrar el PDF en SQLite. Al archivar se conserva el PDF íntegro. La bitácora permanece fuera del árbol de expedientes y se actualiza después de guardar el PDF.
+El flujo persiste estados de recibido, revisión, archivado pendiente, Excel pendiente, completado y retirado. El original permanece en la entrada. Al archivar se conserva una copia íntegra del PDF. La huella SHA-256 evita que un original existente se archive dos veces. La bitácora permanece fuera del árbol de expedientes y se actualiza después de guardar el PDF.
 
 ## Rutas y parámetros
 
@@ -51,7 +51,7 @@ El flujo **Ejecutable de Windows** realiza la misma compilación en GitHub Actio
 
 ## Ajustes de lectura
 
-SQLite guarda las etiquetas en la tabla `ajustes` y los datos adicionales en la columna `adicionales` del expediente digital. La versión agrega esa columna al abrir una base anterior. El tipo de trámite controla el archivo. El tipo de cuenta y los demás campos adicionales se consultan en el programa.
+SQLite guarda las etiquetas en la tabla `ajustes` y los datos adicionales en la columna `adicionales` del expediente digital. La versión agrega esa columna al abrir una base anterior. El tipo de cuenta controla la subcarpeta. La acción determina el texto que acompaña el código, nombre y fecha en el nombre del PDF. Los expedientes archivados en versiones anteriores conservan su ubicación.
 
 ## Verificar y mantener
 

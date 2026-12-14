@@ -10,17 +10,21 @@ from pathlib import Path
 import pymupdf
 
 
-CATEGORIAS = {"apertura": "Apertura", "actualizacion": "Actualización", "creditos": "Crédito"}
+ACCIONES = {"apertura": "Apertura", "actualizacion": "Actualización"}
+CUENTAS = {"APORTACIONES": "Aportaciones", "AHORROS": "Ahorros", "CREDITOS": "Créditos"}
+NOMBRE_CORTO = "Confirme que el cliente tiene un solo nombre y un apellido."
 ETIQUETAS = {
-    "codigo": r"(?:(?:codigo|numero|n[.°ºo]+|id)\s+(?:de(?:l)?\s+)?afiliad[oa]|afiliad[oa]\s+(?:n[.°ºo]+|codigo|numero))",
+    "codigo": r"(?:(?:codigo|numero|n[.°ºo]+|id)\s+(?:de(?:l)?\s+)?(?:afiliad[oa]|cliente)|afiliad[oa]\s+(?:n[.°ºo]+|codigo|numero))",
     "nombre": r"(?:nombre\s+(?:completo|y\s+apellidos)|nombres?\s+y\s+apellidos)",
     "tipo": r"(?:tipo\s+(?:de\s+)?(?:accion|registro|tramite|operacion)|tramite\s+solicitado|accion|tramite)",
+    "cuenta": r"(?:tipo\s+de\s+cuenta|producto(?:\s+de\s+cooperativa)?)",
     "fecha": r"fecha(?:\s+(?:del|de(?:\s+la)?)\s+(?:accion|registro|tramite|operacion|apertura|actualizacion|credito))?",
 }
 CAMPOS_FIJOS = {
     "codigo": "Código de afiliado",
     "nombre": "Nombre completo",
-    "tipo": "Tipo de trámite",
+    "tipo": "Acción",
+    "cuenta": "Tipo de cuenta",
     "fecha": "Fecha del trámite",
 }
 PALABRAS_INICIALES = {
@@ -28,14 +32,21 @@ PALABRAS_INICIALES = {
     "nombre": ["Nombre", "Nombre completo", "Nombres y apellidos"],
     "tipo": ["Tipo de trámite", "Trámite solicitado"],
     "fecha": ["Fecha del trámite", "Fecha de registro"],
-    "Tipo de cuenta": ["Tipo de cuenta", "Producto de cooperativa", "Producto"],
+    "cuenta": ["Tipo de cuenta", "Producto de cooperativa", "Producto"],
 }
+
+
+def palabras_compatibles(palabras):
+    actuales = dict(palabras)
+    anteriores = actuales.pop("Tipo de cuenta", [])
+    actuales["cuenta"] = list(dict.fromkeys([*actuales.get("cuenta", []), *anteriores]))
+    return actuales
 
 
 def encabezados(palabras):
     patrones = {campo: [patron] for campo, patron in ETIQUETAS.items()}
     vistos = {}
-    for campo, aliases in palabras.items():
+    for campo, aliases in palabras_compatibles(palabras).items():
         for alias in aliases:
             etiqueta = normalizar(" ".join(alias.split()))
             if not etiqueta or not any(c.isalnum() for c in etiqueta) or ":" in etiqueta or "#" in etiqueta:
@@ -61,9 +72,9 @@ def detectar(texto, patrones):
 
 OTRO_CAMPO = re.compile(r"^(?:identidad|fecha|direccion|telefono|firma|dni|correo|rtn|cedula|apellido|nombre)\b")
 TIPOS = {
-    "apertura": r"apertura(?:\s+de\s+(?:una\s+)?cuenta(?:\s+de\s+(?:ahorro|aportaciones))?)?",
-    "actualizacion": r"actualizacion(?:\s+de\s+(?:una\s+)?cuenta(?:\s+de\s+(?:ahorro|aportaciones))?)?",
-    "creditos": r"(?:creditos?|(?:solicitud|apertura)\s+de\s+credito)",
+    "apertura": r"apertura(?:\s+de\s+(?:creditos?|(?:una\s+)?cuenta(?:\s+de\s+(?:ahorros?|aportaciones|creditos?))?))?",
+    "actualizacion": r"actualizacion(?:\s+de\s+(?:creditos?|(?:una\s+)?cuenta(?:\s+de\s+(?:ahorros?|aportaciones|creditos?))?))?",
+
 }
 
 
@@ -77,6 +88,7 @@ class Datos:
     nombre: str = ""
     tipo: str = ""
     fecha: str = ""
+    cuenta: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,11 +99,21 @@ class Lectura:
     adicionales: dict[str, str] = field(default_factory=dict)
 
 
-def validar(datos: Datos) -> Lectura:
+def clasificar_cuenta(valor):
+    opcion = normalizar(" ".join(valor.split()))
+    return {
+        "aportacion": "APORTACIONES", "aportaciones": "APORTACIONES",
+        "ahorro": "AHORROS", "ahorros": "AHORROS",
+        "credito": "CREDITOS", "creditos": "CREDITOS",
+    }.get(opcion, "")
+
+
+def validar(datos: Datos, confirmado=False) -> Lectura:
     codigo = datos.codigo.strip().upper()
     nombre = unicodedata.normalize("NFC", " ".join(datos.nombre.split()))
     tipo = normalizar(" ".join(datos.tipo.split()))
     tipo = next((clave for clave, patron in TIPOS.items() if re.fullmatch(patron, tipo)), tipo)
+    cuenta = clasificar_cuenta(datos.cuenta) or " ".join(datos.cuenta.split())
     fecha = datos.fecha.strip()
     avisos = []
     if not re.fullmatch(r"[A-Z0-9]+(?:-[A-Z0-9]+)*", codigo) or len(codigo) > 24 or not any(c.isdigit() for c in codigo):
@@ -100,8 +122,12 @@ def validar(datos: Datos) -> Lectura:
         or not all(c.isalpha() or c in " .'-’" for c in nombre)
         or any(not any(c.isalpha() for c in palabra) for palabra in nombre.split())):
         avisos.append("Nombre y apellidos ausentes o inválidos.")
-    if tipo not in CATEGORIAS:
-        avisos.append("Seleccione Apertura, Actualización o Crédito.")
+    elif len(nombre.split()) == 2 and not confirmado:
+        avisos.append(NOMBRE_CORTO)
+    if tipo not in ACCIONES:
+        avisos.append("Seleccione Apertura o Actualización como acción.")
+    if cuenta not in CUENTAS:
+        avisos.append("Seleccione Aportaciones, Ahorros o Créditos como tipo de cuenta.")
     try:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
             fecha = date.fromisoformat(fecha).isoformat()
@@ -113,7 +139,7 @@ def validar(datos: Datos) -> Lectura:
             fecha = date(int(anio), int(mes), int(dia)).isoformat()
     except ValueError:
         avisos.append("Fecha ausente o inválida. Use DD/MM/AAAA.")
-    return Lectura(Datos(codigo, nombre, tipo, fecha), tuple(avisos))
+    return Lectura(Datos(codigo, nombre, tipo, fecha, cuenta), tuple(avisos))
 
 
 @dataclass(frozen=True)
@@ -195,6 +221,8 @@ def interpretar(lineas, fuente, umbral, palabras=None):
             if len(distintos) == 1 and min(conf for _, conf in candidatos) >= umbral:
                 adicionales[clave] = candidatos[0][0]
             continue
+        if clave == "cuenta":
+            distintos = {clasificar_cuenta(valor) or normalizar(valor) for valor, _ in candidatos}
         if len(distintos) > 1:
             avisos.append(f"Se detectaron valores distintos para {clave}.")
             continue
@@ -248,14 +276,14 @@ def extraer(ruta, tesseract, idioma, umbral, palabras=None):
         with abrir_pdf(ruta) as documento:
             pagina = documento[0]
             incorporado = interpretar(lineas_pdf(pagina), "Texto PDF", umbral, palabras)
-            if not incorporado.observaciones:
+            if not incorporado.observaciones or incorporado.observaciones == (NOMBRE_CORTO,):
                 return incorporado
             try:
                 ocr = interpretar(lineas_ocr(pagina, tesseract, idioma), "OCR", umbral, palabras)
             except (OSError, subprocess.SubprocessError):
                 return Lectura(incorporado.datos, (*incorporado.observaciones,
                     "OCR no disponible. Revise Tesseract y el idioma configurado."), incorporado.fuente, incorporado.adicionales)
-            campos = ("codigo", "nombre", "tipo", "fecha")
+            campos = ("codigo", "nombre", "tipo", "fecha", "cuenta")
             diferencias = tuple(
                 f"El texto del PDF y el OCR discrepan en {campo}."
                 for campo in campos

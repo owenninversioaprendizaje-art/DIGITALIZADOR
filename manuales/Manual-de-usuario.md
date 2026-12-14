@@ -15,27 +15,29 @@ Referencia: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/c
 1. Pulsa **Configurar rutas** y agrega la carpeta donde vas a depositar los PDF. Quita la entrada anterior si solo quieres vigilar la nueva. En producción, elige la carpeta donde el escáner guarda los documentos.
 2. En **Carpeta de destino**, pulsa **Examinar** y selecciona otra carpeta. DIGITALIZADOR creará allí las carpetas de los afiliados y `bitacora.xlsx` al completar el primer expediente.
 3. Pulsa **Guardar rutas**. Puedes cerrar y abrir la aplicación sin volver a configurarlas.
-4. Para hacer una prueba, coloca copias de los PDF en la entrada. DIGITALIZADOR retira cada PDF de esa carpeta al incorporarlo. Abre el destino desde **Carpetas de entrada > Abrir carpeta de destino** y revisa el archivo y la bitácora.
+4. Para hacer una prueba, coloca copias de los PDF en la entrada. DIGITALIZADOR deja los PDF originales en esa carpeta y archiva una copia. Abre el destino desde **Carpetas de entrada > Abrir carpeta de destino** y revisa el archivo y la bitácora.
 
 ## Configurar palabras clave
 
 1. Abra **Palabras clave**. En **Campos del expediente**, escriba las etiquetas que aparecen en sus portadas separadas por comas. Por ejemplo, para el nombre, agregue «Titular» o «Socio titular».
-2. Para añadir un dato, ingrese el nombre del campo y sus etiquetas en **Campos adicionales** y pulse **Agregar o editar**. Por ejemplo, «Tipo de cuenta» puede buscar «Tipo de cuenta», «Producto de cooperativa» o «Producto».
+2. Para añadir un dato, ingrese el nombre del campo y sus etiquetas en **Campos adicionales** y pulse **Agregar o editar**. Por ejemplo, puede configurar «Agencia» para buscar «Sucursal» u «Oficina». El tipo de cuenta se configura en Campos del expediente.
 3. Pulse **Guardar palabras clave**. Los nuevos PDF usan esos ajustes. Para aplicar los cambios a un PDF en revisión, selecciónelo y pulse **Volver a leer**.
 4. Seleccione un PDF para ver los datos adicionales en la parte inferior de la lista. Si un campo adicional queda ambiguo o es ilegible, se deja sin valor. La bitácora Excel registra el código y nombre del afiliado.
 
 ## Escanear y verificar
 
-1. Coloque primero la hoja con el número de afiliado, el nombre completo, el tipo de trámite y la fecha. A continuación, coloque todas las páginas de ese expediente.
+1. Coloque primero la hoja con el número de afiliado, el nombre completo, la acción, el tipo de cuenta y la fecha. A continuación, coloque todas las páginas de ese expediente.
 2. Escanee el expediente y espere a que el PDF aparezca en el Digitalizador.
 3. Cuando el registro esté **Completado**, use **Abrir PDF** para revisar el resultado o **Abrir bitácora** para buscar al afiliado. Cierre el Excel una vez revisado para que el programa pueda actualizarlo.
 4. Continúe con el siguiente expediente. Cada lote físico de un afiliado debe terminar en un PDF propio.
 
 La carpeta del afiliado lleva el número y el nombre completo, por ejemplo `000042 - Ana María Molina`. Siempre contiene tres subcarpetas, incluso si están vacías. El programa deposita una copia íntegra del PDF en la que corresponda.
 
-- Apertura → `apertura`
-- Actualización → `actualizacion`
-- Crédito → `creditos`
+- Aportaciones → `APORTACIONES`
+- Ahorros → `AHORROS`
+- Créditos → `CREDITOS`
+
+La copia sigue el formato `Código - Nombre completo - ACCIÓN - AAAA-MM-DD.pdf`. La acción es Apertura o Actualización. Si dos PDF distintos coinciden en ese nombre, el segundo lleva un sufijo para identificarlo.
 
 El archivo `bitacora.xlsx` se guarda aparte. Cada afiliado tiene una sola fila con el número y el nombre. Un trámite posterior agrega otro PDF al expediente y conserva la fila existente.
 
@@ -44,14 +46,14 @@ El archivo `bitacora.xlsx` se guarda aparte. Cada afiliado tiene una sola fila c
 Si el PDF ya está en la bandeja, selecciónelo y pulse **Volver a leer** para actualizar los datos sugeridos. Después abra **Revisar datos** para comprobarlos y confirmar el archivo.
 
 1. En la alerta, pulse **Ver bandeja de revisión**. También puede usar el filtro **Requiere revisión**.
-2. Seleccione el registro y pulse **Revisar datos**. Compare el número, el nombre, el trámite y la fecha con la portada. Use **Abrir PDF completo** para consultar las demás páginas.
-3. Corrija los campos y pulse **Confirmar y archivar**. Escriba la fecha como `DD/MM/AAAA`.
+2. Seleccione el registro y pulse **Revisar datos**. Compare el código, el nombre, la acción, el tipo de cuenta y la fecha con la portada. Use **Abrir PDF completo** para consultar las demás páginas.
+3. Corrija los campos y pulse **Confirmar y archivar**. Si el cliente tiene un solo nombre y un apellido, conserve el nombre correcto y confirme. Escriba la fecha como `DD/MM/AAAA`.
 4. Si el PDF está dañado, escanéelo de nuevo. Use **Retirar de revisión** para sacar la copia dañada de la bandeja activa. Permanece disponible con el filtro **Retirado**.
 
 ## Si algo queda pendiente
 
 - **Excel pendiente.** El PDF ya se archivó. Cierre el libro y deje que el Digitalizador reintente la escritura. Si persiste, comunique el mensaje que aparece bajo la lista.
-- **El PDF sigue en la entrada.** Compruebe que esté en la carpeta configurada y que Document Capture Pro haya terminado de escribirlo.
+- **El PDF sigue en la entrada.** El original se conserva. Compruebe el estado del expediente en la lista.
 - **OCR no disponible.** Compruebe que extrajo todo el ZIP y que la carpeta `ocr` sigue junto al ejecutable.
 - **Conflicto con un expediente existente.** Compare el código y el nombre con los documentos físicos antes de confirmar cualquier corrección.
 

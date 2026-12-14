@@ -14,7 +14,7 @@ flowchart TD
     G --> H["Registrar código y nombre en el Excel aparte"]
 ```
 
-La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `apertura`, `actualizacion` y `creditos`. La bitácora .xlsx se ubica fuera de los expedientes y se actualiza con dos datos por afiliado: número y nombre.
+La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `APORTACIONES`, `AHORROS` y `CREDITOS`. El tipo de cuenta elige la subcarpeta. La acción (Apertura o Actualización) figura en el nombre de la copia junto al código, el nombre y la fecha. La bitácora .xlsx se ubica fuera de los expedientes y se actualiza con dos datos por afiliado: número y nombre.
 
 - [Manual de usuario](manuales/Manual-de-usuario.md)
 - [Manual técnico](manuales/Manual-tecnico.md)
@@ -28,11 +28,11 @@ Cada cambio publicado en `main` genera una descarga permanente en [Releases](htt
 
 ## Instalar y configurar
 
-Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en español. Abra **Palabras clave** para agregar etiquetas a los cuatro campos del expediente o incorporar campos adicionales. Consulte estos últimos al seleccionar un PDF. La bitácora registra el número y el nombre.
+Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en español. Abra **Palabras clave** para agregar etiquetas a los campos del expediente o incorporar campos adicionales. Consulte estos últimos al seleccionar un PDF. La bitácora registra el número y el nombre.
 
 En **Configurar rutas**, agrega las carpetas de entrada y selecciona el destino. En el destino se crean las carpetas de los afiliados y `bitacora.xlsx` cuando se registra el primer expediente. El programa recuerda estas rutas al reiniciar.
 
-Copia los cinco PDF de `ejemplos/` a la carpeta de entrada para probar. La aplicación retira las copias de esa carpeta al incorporarlas. Con un destino nuevo, el resultado esperado son cinco carpetas de afiliados y cinco filas en `bitacora.xlsx`, además de los encabezados.
+Copia los cinco PDF de `ejemplos/` a la carpeta de entrada para probar. La aplicación conserva los PDF en la entrada. Un nombre de dos palabras, una acción ausente o una cuenta sin clasificar requieren confirmación. Los cinco ejemplos incluyen situaciones para practicar la revisión.
 
 ## Ejecutar desde el código
 
