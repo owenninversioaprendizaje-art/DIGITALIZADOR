@@ -1,7 +1,7 @@
 [Setup]
 AppId=Digitalizador.CooperativaTalanga
 AppName=Digitalizador
-AppVersion=1.1.0
+AppVersion=1.2.0
 DefaultDirName={localappdata}\Programs\Digitalizador
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

@@ -14,6 +14,8 @@ El flujo persiste estados de recibido, revisión, archivado pendiente, Excel pen
 
 ## Rutas y parámetros
 
+La pantalla **Configurar rutas** conserva las entradas y el destino en los ajustes locales de SQLite. El destino reúne las carpetas de afiliados y `bitacora.xlsx`. Los argumentos de ruta en PowerShell prevalecen para esa ejecución. Un cambio de destino desde la pantalla requiere resolver primero los registros en proceso y las escrituras pendientes de Excel.
+
 Al abrir el ejecutable, `datos` se crea junto a `Digitalizador.exe`. En modo código se usa `datos` dentro del directorio de trabajo. Con los valores predeterminados se vigila `datos\entrada`, se guarda en `datos\expedientes` y se escribe en `datos\bitacora.xlsx`. La cola y las copias de revisión se mantienen bajo `datos`.
 
 - `--datos` selecciona el almacenamiento local de control.

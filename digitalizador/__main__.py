@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from digitalizador.flujo import Configuracion
+from digitalizador.flujo import Configuracion, validar_rutas
 
 
 def configurar():
@@ -30,19 +30,17 @@ def configurar():
     entradas = tuple(ruta.resolve() for ruta in (args.entrada or [raiz / "entrada"]))
     expedientes = (args.expedientes or raiz / "expedientes").resolve()
     excel = (args.excel or raiz / "bitacora.xlsx").resolve()
-    if excel.suffix.lower() != ".xlsx":
-        parser.error("La bitácora debe ser un archivo .xlsx.")
     if not 0 <= args.umbral <= 100 or not 1 <= args.espera <= 600:
         parser.error("Use un umbral entre 0 y 100 y una espera entre 1 y 600 segundos.")
-    carpetas = (*entradas, expedientes, raiz / "revision")
-    for indice, ruta in enumerate(carpetas):
-        if raiz.is_relative_to(ruta) or any(ruta.is_relative_to(otra) or otra.is_relative_to(ruta)
-                                             for otra in carpetas[indice + 1:]):
-            parser.error("Entrada, expedientes y revisión deben usar carpetas independientes.")
-    if any(excel.is_relative_to(ruta) for ruta in carpetas):
-        parser.error("La bitácora debe estar fuera de las carpetas de PDF.")
-    return Configuracion(raiz, entradas, expedientes, excel, args.hoja, args.tesseract, args.idioma,
-                         args.umbral, args.espera, args.piloto), args.diagnostico
+    config = Configuracion(raiz, entradas, expedientes, excel, args.hoja, args.tesseract, args.idioma,
+                           args.umbral, args.espera, args.piloto,
+                           usar_rutas_guardadas=not (args.entrada or args.expedientes or args.excel or args.hoja))
+    try:
+        validar_rutas(config)
+    except ValueError as error:
+        parser.error(str(error))
+    return config, args.diagnostico
+
 
 
 def main():

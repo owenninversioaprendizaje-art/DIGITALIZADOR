@@ -23,6 +23,8 @@ La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `
 
 Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en español. Abra **Palabras clave** para agregar etiquetas a los cuatro campos del expediente o incorporar campos adicionales. Consulte estos últimos al seleccionar un PDF. La bitácora registra el número y el nombre.
 
+En **Configurar rutas**, agrega las carpetas de entrada y selecciona el destino. En el destino se crean las carpetas de los afiliados y `bitacora.xlsx` cuando se registra el primer expediente. El programa recuerda estas rutas al reiniciar.
+
 ## Ejecutar desde el código
 
 ```powershell

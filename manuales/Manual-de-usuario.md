@@ -10,6 +10,13 @@ El Digitalizador recibe PDF de expedientes de afiliados de la Cooperativa de Aho
 
 Referencia: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/cpd5/cpd59611.pdf).
 
+## Elegir las carpetas de trabajo
+
+1. Pulsa **Configurar rutas** y agrega la carpeta donde vas a depositar los PDF. Quita la entrada anterior si solo quieres vigilar la nueva. En producción, elige la carpeta donde el escáner guarda los documentos.
+2. En **Carpeta de destino**, pulsa **Examinar** y selecciona otra carpeta. DIGITALIZADOR creará allí las carpetas de los afiliados y `bitacora.xlsx` al completar el primer expediente.
+3. Pulsa **Guardar rutas**. Puedes cerrar y abrir la aplicación sin volver a configurarlas.
+4. Para hacer una prueba, coloca copias de los PDF en la entrada. DIGITALIZADOR retira cada PDF de esa carpeta al incorporarlo. Abre el destino desde **Carpetas de entrada > Abrir carpeta de destino** y revisa el archivo y la bitácora.
+
 ## Configurar palabras clave
 
 1. Abra **Palabras clave**. En **Campos del expediente**, escriba las etiquetas que aparecen en sus portadas separadas por comas. Por ejemplo, para el nombre, agregue «Titular» o «Socio titular».

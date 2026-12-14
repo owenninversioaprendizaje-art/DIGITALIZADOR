@@ -84,6 +84,45 @@ class FlujoTests(unittest.TestCase):
             finally:
                 libro.close()
 
+    def test_cinco_pdf_con_rutas_personalizadas_guardadas(self):
+        entrada = self.config.raiz / "PDF de prueba"
+        entrada.mkdir()
+        destino = self.config.raiz / "Archivo y Excel"
+        self.flujo.configurar_rutas([entrada], destino)
+        self.flujo.close()
+        self.flujo = Flujo(self.config)
+        self.assertEqual(self.flujo.config.entradas, (entrada.resolve(),))
+        self.assertEqual(self.flujo.config.expedientes, destino.resolve())
+        for codigo in range(51, 56):
+            crear_pdf(entrada / f"{codigo}.pdf", (f"Código de afiliado: {codigo:06}", *PORTADA[1:]))
+        self.procesar()
+        filas = self.flujo.registros()
+        self.assertEqual(len(filas), 5)
+        self.assertTrue(all(fila["estado"] == "completado" for fila in filas))
+        self.assertEqual(len(list(destino.glob("*/*/*.pdf"))), 5)
+        self.assertFalse(self.config.excel.exists())
+        with (destino / "bitacora.xlsx").open("rb") as archivo:
+            libro = load_workbook(archivo, read_only=True)
+            try:
+                self.assertEqual([fila[0] for fila in list(libro.active.values)[1:]],
+                                 [f"{x:06}" for x in range(51, 56)])
+            finally:
+                libro.close()
+
+    def test_rechaza_destino_dentro_de_entrada(self):
+        entrada = self.config.entradas[0]
+        with self.assertRaisesRegex(ValueError, "independientes"):
+            self.flujo.configurar_rutas([entrada], entrada / "Archivo")
+        self.assertEqual(self.flujo.config, self.config)
+
+    def test_impide_cambiar_destino_con_excel_pendiente(self):
+        self.escanear("pendiente.pdf")
+        with patch("digitalizador.flujo.registrar", side_effect=PermissionError):
+            self.procesar()
+        with self.assertRaisesRegex(ValueError, "pendientes"):
+            self.flujo.configurar_rutas([self.config.entradas[0]], self.config.raiz / "Salida")
+        self.assertEqual(self.flujo.config, self.config)
+
     def test_portada_en_columnas_con_dos_codigos_iguales(self):
         ruta = self.config.raiz / "columnas.pdf"
         crear_pdf(ruta, columnas=True)

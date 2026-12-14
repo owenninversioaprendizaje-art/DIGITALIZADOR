@@ -13,6 +13,7 @@ import pymupdf
 from .extraccion import CATEGORIAS, Datos, abrir_pdf
 from .flujo import Flujo
 from .pantalla_palabras import PantallaPalabras
+from .pantalla_rutas import PantallaRutas
 
 
 ESTADOS = {
@@ -21,13 +22,17 @@ ESTADOS = {
 }
 
 
-def procesar(config, ordenes, eventos, detener):
+def procesar(config, ordenes, eventos, detener, diagnostico):
     try:
         flujo = Flujo(config)
     except Exception as error:
         eventos.put(("inicio", str(error)))
         return
     eventos.put(("palabras", flujo.palabras))
+    eventos.put(("rutas", flujo.config))
+    if diagnostico:
+        entradas = {archivo.name for carpeta in flujo.config.entradas for archivo in carpeta.glob("*.pdf")}
+        eventos.put(("diagnostico_entradas", entradas))
     try:
         while not detener.is_set():
             while not ordenes.empty():
@@ -39,6 +44,9 @@ def procesar(config, ordenes, eventos, detener):
                     elif accion == "palabras":
                         flujo.configurar_palabras(datos)
                         eventos.put(("palabras", flujo.palabras))
+                    elif accion == "rutas":
+                        flujo.configurar_rutas(*datos)
+                        eventos.put(("rutas", flujo.config))
                     elif accion == "releer":
                         flujo.releer(id_pdf)
                         eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
@@ -46,7 +54,8 @@ def procesar(config, ordenes, eventos, detener):
                     else:
                         flujo.descartar(id_pdf)
                 except (OSError, ValueError) as error:
-                    eventos.put(("error_palabras" if accion == "palabras" else "error", str(error)))
+                    evento = f"error_{accion}" if accion in ("palabras", "rutas") else "error"
+                    eventos.put((evento, str(error)))
             try:
                 flujo.tick()
                 eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
@@ -58,13 +67,14 @@ def procesar(config, ordenes, eventos, detener):
 
 
 class Ventana:
-    def __init__(self, root, config):
+    def __init__(self, root, config, diagnostico=None):
         self.root, self.config = root, config
         self.detener = threading.Event()
         self.ordenes, self.eventos = queue.Queue(), queue.Queue()
         self.filas, self.notificados = {}, set()
-        self.editor = self.alerta = self.config_palabras = None
+        self.editor = self.alerta = self.config_palabras = self.config_rutas = None
         self.palabras = None
+        self.entradas_diagnostico = None
         self.filtro = tk.StringVar(value="Todos")
         self.estado = tk.StringVar(value="Iniciando…")
         self.detalle = tk.StringVar()
@@ -92,8 +102,10 @@ class Ventana:
         ttk.Label(encabezado, text="Digitalizador de expedientes", style="Titulo.TLabel").pack(side="left")
         self.boton_config = ttk.Button(encabezado, text="Palabras clave", command=self.editar_palabras, state="disabled")
         self.boton_config.pack(side="right")
-        modo = "Piloto · confirmación manual" if config.aprobar_manualmente else "Clasificación automática"
-        ttk.Label(panel, text=f"{modo}   |   Entradas vigiladas: {len(config.entradas)}").pack(anchor="w", pady=(5, 12))
+        self.boton_rutas = ttk.Button(encabezado, text="Configurar rutas", command=self.editar_rutas, state="disabled")
+        self.boton_rutas.pack(side="right", padx=(0, 6))
+        self.texto_entradas = tk.StringVar()
+        ttk.Label(panel, textvariable=self.texto_entradas).pack(anchor="w", pady=(5, 12))
         controles = ttk.Frame(panel)
         controles.pack(fill="x", pady=(0, 10))
         self.metricas = {}
@@ -105,10 +117,9 @@ class Ventana:
         ttk.Button(controles, text="Abrir bitácora", command=self.abrir_bitacora).pack(side="right")
         entrada = ttk.Menubutton(controles, text="Carpetas de entrada")
         entrada.pack(side="right", padx=(0, 6))
-        menu = tk.Menu(entrada, tearoff=False)
-        for carpeta in config.entradas:
-            menu.add_command(label=str(carpeta), command=lambda ruta=carpeta: self.abrir(ruta))
-        entrada.configure(menu=menu)
+        self.menu_rutas = tk.Menu(entrada, tearoff=False)
+        entrada.configure(menu=self.menu_rutas)
+        self.mostrar_rutas(config)
         barra = ttk.Frame(panel)
         barra.pack(fill="x", pady=(0, 5))
         ttk.Label(barra, text="Mostrar").pack(side="left", padx=(0, 6))
@@ -146,7 +157,7 @@ class Ventana:
         ttk.Label(panel, textvariable=self.detalle, wraplength=750).pack(anchor="w")
         ttk.Separator(panel).pack(fill="x", pady=7)
         ttk.Label(panel, textvariable=self.estado, wraplength=750).pack(anchor="w")
-        self.trabajador = threading.Thread(target=procesar, args=(config, self.ordenes, self.eventos, self.detener))
+        self.trabajador = threading.Thread(target=procesar, args=(config, self.ordenes, self.eventos, self.detener, diagnostico))
         self.trabajador.start()
         root.protocol("WM_DELETE_WINDOW", self.cerrar)
         root.after(250, self.recibir_eventos)
@@ -154,6 +165,24 @@ class Ventana:
     def filtrar(self, filtro):
         self.filtro.set(filtro)
         self.refrescar()
+
+    def mostrar_rutas(self, config):
+        self.config = config
+        modo = "Piloto · confirmación manual" if config.aprobar_manualmente else "Clasificación automática"
+        self.texto_entradas.set(f"{modo}   |   Entradas vigiladas: {len(config.entradas)}")
+        self.menu_rutas.delete(0, "end")
+        for carpeta in config.entradas:
+            self.menu_rutas.add_command(label=str(carpeta), command=lambda ruta=carpeta: self.abrir(ruta))
+        self.menu_rutas.add_separator()
+        self.menu_rutas.add_command(label="Abrir carpeta de destino", command=lambda: self.abrir(self.config.expedientes))
+
+    def editar_rutas(self):
+        if self.config_rutas and self.config_rutas.winfo_exists():
+            self.config_rutas.lift()
+            return
+        self.config_rutas = PantallaRutas(
+            self.root, self.config, lambda datos: self.ordenes.put(("rutas", None, datos)),
+        )
 
     def editar_palabras(self):
         if self.config_palabras and self.config_palabras.winfo_exists():
@@ -317,6 +346,16 @@ class Ventana:
                     self.config_palabras.destroy()
                     messagebox.showinfo("Palabras clave", "Cambios guardados. Use Volver a leer para un PDF en revisión.",
                                         parent=self.root)
+            elif evento == "diagnostico_entradas":
+                self.entradas_diagnostico = datos
+            elif evento == "rutas":
+                self.mostrar_rutas(datos)
+                self.boton_rutas.configure(state="normal")
+                if self.config_rutas and self.config_rutas.winfo_exists():
+                    self.config_rutas.destroy()
+            elif evento == "error_rutas":
+                if self.config_rutas and self.config_rutas.winfo_exists():
+                    self.config_rutas.mostrar_error(datos)
             elif evento == "error_palabras":
                 if self.config_palabras and self.config_palabras.winfo_exists():
                     self.config_palabras.mostrar_error(datos)
@@ -374,16 +413,13 @@ class Ventana:
 
 
 def ejecutar(config, diagnostico=None):
-    entradas = (
-        {ruta.name for entrada in config.entradas for ruta in entrada.glob("*.pdf")}
-        if diagnostico else set()
-    )
     root = tk.Tk()
-    ventana = Ventana(root, config)
+    ventana = Ventana(root, config, diagnostico)
     if diagnostico:
         def comprobar():
             completados = {fila["archivo"] for fila in ventana.filas.values() if fila["estado"] == "completado"}
-            if ventana.estado.get().startswith("Vigilando") and entradas <= completados:
+            entradas = ventana.entradas_diagnostico
+            if entradas is not None and entradas <= completados and ventana.estado.get().startswith("Vigilando"):
                 diagnostico.write_text("OK\n", encoding="utf-8")
                 ventana.cerrar()
             else:

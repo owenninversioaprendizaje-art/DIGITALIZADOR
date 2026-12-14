@@ -16,23 +16,27 @@ def main():
     parser.add_argument("raiz", type=Path)
     args = parser.parse_args()
     datos = args.raiz / "datos"
-    entrada = datos / "entrada" / "portada.pdf"
+    entrada = args.raiz / "PDF de prueba" / "portada.pdf"
+    destino = args.raiz / "Archivo de prueba"
     original = args.raiz / "original.pdf"
     if args.paso == "preparar":
-        flujo = Flujo(Configuracion(datos, (entrada.parent,), datos / "expedientes", datos / "bitacora.xlsx"))
+        entrada.parent.mkdir()
+        flujo = Flujo(Configuracion(datos, (datos / "entrada",), datos / "expedientes", datos / "bitacora.xlsx"))
         try:
+            flujo.configurar_rutas([entrada.parent], destino)
             flujo.configurar_palabras({"nombre": ["Socio titular"], "Tipo de cuenta": ["Producto"]})
         finally:
             flujo.close()
         crear_pdf(original, imagen=True, columnas=True, etiqueta_nombre="SOCIO TITULAR")
         entrada.write_bytes(original.read_bytes())
         return
-    afiliado = datos / "expedientes" / "000042 - Ana María Molina"
+    afiliado = destino / "000042 - Ana María Molina"
     assert {ruta.name for ruta in afiliado.iterdir()} == {"apertura", "actualizacion", "creditos"}
     pdf, = (afiliado / "apertura").glob("*.pdf")
     assert pdf.read_bytes() == original.read_bytes()
     assert not entrada.exists()
-    with (datos / "bitacora.xlsx").open("rb") as archivo:
+    assert not (datos / "bitacora.xlsx").exists()
+    with (destino / "bitacora.xlsx").open("rb") as archivo:
         libro = load_workbook(archivo)
         try:
             assert list(libro.active.values) == [
@@ -47,7 +51,7 @@ def main():
         assert json.loads(adicionales) == {"Tipo de cuenta": "AHORRO"}
     finally:
         conexion.close()
-    print("Instalación, OCR en español, palabras clave, campos adicionales y bitácora verificados.")
+    print("Instalación, rutas guardadas, OCR en español, campos adicionales y bitácora verificados.")
 
 
 if __name__ == "__main__":

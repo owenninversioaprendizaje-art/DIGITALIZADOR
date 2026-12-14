@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .bitacora import firma, registrar
@@ -27,6 +27,30 @@ class Configuracion:
     umbral: float = 75
     espera: float = 5
     aprobar_manualmente: bool = False
+
+    usar_rutas_guardadas: bool = True
+
+
+def validar_rutas(config: Configuracion):
+    if config.excel.suffix.lower() != ".xlsx":
+        raise ValueError("La bitácora debe ser un archivo .xlsx.")
+    if not config.entradas:
+        raise ValueError("Selecciona al menos una carpeta de entrada.")
+    revision = config.raiz / "revision"
+    carpetas = (*config.entradas, config.expedientes, revision)
+    for indice, ruta in enumerate(carpetas):
+        if config.raiz.is_relative_to(ruta) or any(
+            ruta.is_relative_to(otra) or otra.is_relative_to(ruta) for otra in carpetas[indice + 1:]
+        ):
+            raise ValueError("La entrada, el destino y la carpeta interna de revisión deben ser independientes.")
+    if any(config.excel.is_relative_to(ruta) for ruta in (*config.entradas, revision)):
+        raise ValueError("La bitácora debe estar fuera de las carpetas de entrada y revisión.")
+
+
+def rutas_con_destino(config, entradas, destino):
+    destino = Path(destino).resolve()
+    return replace(config, entradas=tuple(Path(ruta).resolve() for ruta in entradas),
+                   expedientes=destino, excel=destino / "bitacora.xlsx", hoja=None)
 
 
 def huella(ruta: Path) -> str:
@@ -75,8 +99,7 @@ class Flujo:
             self.bloqueo.close()
             raise ValueError("Ya hay una instancia usando esta carpeta de trabajo.") from None
         try:
-            for carpeta in (*config.entradas, self.revision, config.expedientes):
-                carpeta.mkdir(parents=True, exist_ok=True)
+            self.revision.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(config.raiz / "control.sqlite3")
             self.db.row_factory = sqlite3.Row
             self.db.execute("""
@@ -95,6 +118,18 @@ class Flujo:
                 self.db.execute("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)")
             guardado = self.db.execute("SELECT valor FROM ajustes WHERE clave='palabras'").fetchone()
             self.palabras = json.loads(guardado["valor"]) if guardado else PALABRAS_INICIALES
+            guardado = self.db.execute("SELECT valor FROM ajustes WHERE clave='rutas'").fetchone()
+            if guardado and config.usar_rutas_guardadas:
+                rutas = json.loads(guardado["valor"])
+                self.config = rutas_con_destino(config, rutas["entradas"], rutas["destino"])
+            validar_rutas(self.config)
+            # Una carpeta elegida puede quedar desconectada mientras la app está cerrada.
+            # Mostrar el aviso en la bandeja permite cambiar de ruta sin perder el historial.
+            for carpeta in (*self.config.entradas, self.config.expedientes):
+                try:
+                    carpeta.mkdir(parents=True, exist_ok=True)
+                except OSError as error:
+                    self.aviso = str(error)
         except BaseException:
             self.bloqueo.close()
             raise
@@ -102,6 +137,33 @@ class Flujo:
     def close(self):
         self.db.close()
         self.bloqueo.close()
+
+    def configurar_rutas(self, entradas, destino):
+        candidata = rutas_con_destino(self.config, entradas, destino)
+        validar_rutas(candidata)
+        cambio_destino = (candidata.expedientes, candidata.excel, candidata.hoja) != (
+            self.config.expedientes, self.config.excel, self.config.hoja
+        )
+        if cambio_destino and self.db.execute(
+            "SELECT 1 FROM registros WHERE estado IN ('recibido', 'archivar', 'excel') LIMIT 1"
+        ).fetchone():
+            raise ValueError("Hay expedientes en proceso. Resuelve los pendientes antes de cambiar el destino.")
+        for ruta in candidata.entradas:
+            if not ruta.is_dir():
+                raise ValueError(f"La carpeta de entrada no está disponible: {ruta}")
+            # Comprobar el acceso sin consumir archivos.
+            next(ruta.iterdir(), None)
+        candidata.expedientes.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=candidata.expedientes, prefix=".digitalizador-", suffix=".part"):
+            pass
+        if candidata.excel.exists() and not candidata.excel.is_file():
+            raise ValueError("bitacora.xlsx debe ser un archivo en la carpeta de destino.")
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('rutas', ?)",
+                            (json.dumps({"entradas": [str(r) for r in candidata.entradas],
+                                         "destino": str(candidata.expedientes)}, ensure_ascii=False),))
+        self.config = candidata
+        self.observados.clear()
 
     def configurar_palabras(self, palabras):
         encabezados(palabras)
@@ -127,6 +189,9 @@ class Flujo:
         self.aviso = ""
         ahora = time.monotonic()
         visibles = set()
+        if not self.config.expedientes.is_dir():
+            self.aviso = f"Destino no disponible: {self.config.expedientes}"
+            return
         for carpeta in self.config.entradas:
             try:
                 archivos = sorted(carpeta.iterdir())
