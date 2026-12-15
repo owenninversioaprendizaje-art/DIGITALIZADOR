@@ -31,6 +31,8 @@ Referencia: [Manual Epson del DS-530 II](https://files.support.epson.com/docid/c
 3. Cuando el registro esté **Completado**, use **Abrir PDF** para revisar el resultado o **Abrir bitácora** para buscar al afiliado. Cierre el Excel una vez revisado para que el programa pueda actualizarlo.
 4. Continúe con el siguiente expediente. Cada lote físico de un afiliado debe terminar en un PDF propio.
 
+Si un PDF tiene datos incompletos, ilegibles o iguales a los de otro registro, aparecerá en **Requiere revisión**. Los demás PDF siguen procesándose. Puede atender la bandeja mientras el programa continúa con el lote.
+
 La carpeta del afiliado lleva el número y el nombre completo, por ejemplo `000042 - Ana María Molina`. Siempre contiene tres subcarpetas, incluso si están vacías. El programa deposita una copia íntegra del PDF en la que corresponda.
 
 - Aportaciones → `APORTACIONES`
@@ -47,8 +49,13 @@ Si el PDF ya está en la bandeja, selecciónelo y pulse **Volver a leer** para a
 
 1. En la alerta, pulse **Ver bandeja de revisión**. También puede usar el filtro **Requiere revisión**.
 2. Seleccione el registro y pulse **Revisar datos**. Compare el código, el nombre, la acción, el tipo de cuenta y la fecha con la portada. Use **Abrir PDF completo** para consultar las demás páginas.
-3. Corrija los campos y pulse **Confirmar y archivar**. Si el cliente tiene un solo nombre y un apellido, conserve el nombre correcto y confirme. Escriba la fecha como `DD/MM/AAAA`.
-4. Si el PDF está dañado, escanéelo de nuevo. Use **Retirar de revisión** para sacar la copia dañada de la bandeja activa. Permanece disponible con el filtro **Retirado**.
+3. Corrija los campos. Si el cliente tiene un solo nombre y un apellido, conserve el nombre correcto. Escriba la fecha como `DD/MM/AAAA` y pulse **Confirmar y archivar**.
+4. Si otro registro tiene los mismos datos, describa en **Observaciones del operador** qué documento está archivando, por ejemplo `Contrato firmado` o `Comprobante de autorización`. Use una descripción distinta para cada documento que comparta esos datos. Si la descripción ya existe, el programa mantiene el PDF en revisión.
+5. Si el documento no corresponde o está dañado, selecciónelo y pulse **Eliminar de revisión**. Confirme para borrar su copia de trabajo. El original permanece en la carpeta de entrada. El registro se conserva como **Retirado** para evitar que vuelva a entrar automáticamente.
+
+Un afiliado puede tener varios PDF, incluso con la misma acción y fecha. El programa compara el código, nombre, acción, cuenta, fecha y los campos adicionales extraídos. Cuando coinciden con un registro archivado o en proceso de archivo, solicita revisión. La observación queda guardada con el registro y permite distinguir documentos legítimos. La bitácora Excel mantiene una fila por afiliado.
+
+Para varias computadoras, configure una entrada por estación y el mismo destino compartido. Todas deben tener permisos de lectura y escritura en el destino. El programa guarda allí la carpeta `.digitalizador-indice` para comparar registros entre estaciones. Conserve esa carpeta junto con los expedientes y la bitácora. Los archivos que ya estaban en el historial local se incorporan al índice al abrir la versión nueva. Los PDF archivados fuera del historial no se incorporan automáticamente.
 
 ## Si algo queda pendiente
 

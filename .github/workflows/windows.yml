@@ -56,5 +56,5 @@ jobs:
           "$hash  Instalar-Digitalizador.exe" | Set-Content "dist/publicacion/SHA256SUMS.txt" -Encoding ascii
           gh release create $tag $installer $examples "dist/publicacion/SHA256SUMS.txt" `
             --target $env:GITHUB_SHA --title "DIGITALIZADOR $version ($($env:GITHUB_SHA.Substring(0, 8)))" `
-            --notes "Instalador de Windows x64 con OCR en español y cinco PDF ficticios para probar." --latest
+            --notes "Instalador de Windows x64 con OCR en español y PDF ficticios de prueba." --latest
           if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar la versión $tag." }

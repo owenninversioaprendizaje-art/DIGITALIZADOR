@@ -190,7 +190,8 @@ class FlujoTests(unittest.TestCase):
         repetido.write_bytes(respaldo)
         self.procesar()
         self.assertEqual(repetido.read_bytes(), respaldo)
-        self.assertEqual(len(self.flujo.registros()), 2)
+        self.assertEqual(len(self.flujo.registros()), 3)
+        self.assertEqual(self.flujo.registros()[0]["estado"], "revision")
 
     def test_revision_y_correccion(self):
         self.escanear("incompleto.pdf", (*PORTADA[:2], "Fecha: 31/02/2026"))
@@ -227,7 +228,7 @@ class FlujoTests(unittest.TestCase):
         self.escanear("otra.pdf", (PORTADA[0], "Nombre y apellidos: Otra Persona", *PORTADA[2:]), entrada=1)
         self.procesar()
         self.assertEqual({fila["estado"] for fila in self.flujo.registros()}, {"revision", "completado"})
-        self.assertEqual(len(list(self.config.expedientes.iterdir())), 1)
+        self.assertEqual(len([p for p in self.config.expedientes.iterdir() if not p.name.startswith(".")]), 1)
 
     def test_etiqueta_nombre_complete_no_se_incorpora_al_nombre(self):
         ruta = self.config.entradas[0] / "etiqueta.pdf"
@@ -275,6 +276,12 @@ class FlujoTests(unittest.TestCase):
             original.save(segundo)
         originales = {primero.read_bytes(), segundo.read_bytes()}
         self.procesar()
+        revision = next(f for f in self.flujo.registros() if f["estado"] == "revision")
+        datos = Datos("000042", "Ana Maria Molina", "apertura", "05/12/2026", "AHORROS")
+        with self.assertRaisesRegex(ValueError, "observación"):
+            self.flujo.corregir(revision["id"], datos)
+        self.flujo.corregir(revision["id"], datos, "Anexo de autorización")
+        self.procesar()
         archivos = list((self.config.expedientes / "000042 - Ana Maria Molina" / "AHORROS").glob("*.pdf"))
         self.assertEqual({archivo.read_bytes() for archivo in archivos}, originales)
         self.assertEqual(len(archivos), 2)
@@ -303,7 +310,7 @@ class FlujoTests(unittest.TestCase):
             ("Persona Anterior", "=1+1", "000017"), ("Ana Maria Molina", None, "000042"),
         ])
 
-    def test_pdf_invalido_conservado_al_retirar(self):
+    def test_pdf_invalido_eliminado_de_revision_con_original_intacto(self):
         ruta = self.config.entradas[0] / "danado.pdf"
         ruta.write_bytes(b"%PDF-1.7\n%%EOF\n")
         self.flujo.recibir(ruta, firma(ruta))
@@ -314,7 +321,74 @@ class FlujoTests(unittest.TestCase):
             self.flujo.corregir(fila["id"], Datos("000042", "Ana Maria Molina", "apertura", "06/12/2026", "AHORROS"))
         self.flujo.descartar(fila["id"])
         self.assertEqual(self.flujo.registros()[0]["estado"], "descartado")
-        self.assertTrue(self.flujo.ruta_revision(fila["id"]).exists())
+        self.assertFalse(self.flujo.ruta_revision(fila["id"]).exists())
+        self.assertTrue(ruta.exists())
+        self.procesar()
+        self.assertEqual(len(self.flujo.registros()), 1)
+
+    def test_lote_duplicados_iguales_y_observaciones(self):
+        primero = self.escanear("primero.pdf")
+        for nombre in ("copia.pdf", "otra.pdf"):
+            (self.config.entradas[0] / nombre).write_bytes(primero.read_bytes())
+        self.escanear("distinto.pdf", ("Código de afiliado: 000043", *PORTADA[1:]))
+        self.procesar()
+        filas = self.flujo.registros()
+        self.assertEqual(sum(f["estado"] == "completado" for f in filas), 2)
+        pendientes = [f for f in filas if f["estado"] == "revision"]
+        self.assertEqual(len(pendientes), 2)
+        datos = Datos("000042", "Ana Maria Molina", "apertura", "05/12/2026", "AHORROS")
+        self.flujo.corregir(pendientes[0]["id"], datos, "Contrato firmado")
+        with self.assertRaisesRegex(ValueError, "observación"):
+            self.flujo.corregir(pendientes[1]["id"], datos, " contrato   FIRMADO ")
+        self.flujo.corregir(pendientes[1]["id"], datos, "Documento de identidad")
+        self.procesar()
+        self.assertTrue(all(f["estado"] == "completado" for f in self.flujo.registros()))
+        self.assertEqual(len(list((self.config.expedientes / "000042 - Ana Maria Molina" / "AHORROS").glob("*.pdf"))), 3)
+        self.assertEqual(len(self.bitacora()), 3)
+        self.assertTrue(all(p.exists() for p in (primero, self.config.entradas[0] / "copia.pdf")))
+
+    def test_error_inesperado_de_lectura_no_detiene_lote(self):
+        self.escanear("malo.pdf")
+        self.escanear("bueno.pdf", ("Código de afiliado: 000043", *PORTADA[1:]))
+        leer = self.flujo.leer
+
+        def fallar_uno(id_pdf):
+            fila = self.flujo.db.execute("SELECT archivo FROM registros WHERE id=?", (id_pdf,)).fetchone()
+            if fila["archivo"] == "malo.pdf":
+                raise RuntimeError("fallo simulado")
+            return leer(id_pdf)
+
+        avisos = []
+        self.flujo.notificar = avisos.append
+        with patch.object(self.flujo, "leer", side_effect=fallar_uno):
+            self.procesar()
+        self.assertEqual({f["archivo"]: f["estado"] for f in self.flujo.registros()},
+                         {"malo.pdf": "revision", "bueno.pdf": "completado"})
+        self.assertEqual(len(avisos), 1)
+
+    def test_dos_estaciones_comparten_deteccion_de_duplicados(self):
+        self.escanear("primero.pdf")
+        self.procesar()
+        raiz = self.config.raiz / "segunda-pc"
+        config = Configuracion(raiz, (raiz / "entrada",), self.config.expedientes, self.config.excel, espera=0)
+        segundo = Flujo(config)
+        try:
+            crear_pdf(config.entradas[0] / "segundo.pdf")
+            segundo.tick()
+            segundo.tick()
+            fila, = segundo.registros()
+            self.assertEqual(fila["estado"], "revision")
+            datos = Datos("000042", "Ana Maria Molina", "apertura", "05/12/2026", "AHORROS")
+            with self.assertRaisesRegex(ValueError, "observación"):
+                segundo.corregir(fila["id"], datos)
+            segundo.corregir(fila["id"], datos, "Contrato adicional")
+            segundo.proximo_excel = 0
+            segundo.tick()
+            self.assertEqual(segundo.registros()[0]["estado"], "completado")
+            self.assertEqual(segundo.registros()[0]["nota"], "Contrato adicional")
+            self.assertEqual(len(list((config.expedientes / "000042 - Ana Maria Molina" / "AHORROS").glob("*.pdf"))), 2)
+        finally:
+            segundo.close()
 
     @unittest.skipUnless(shutil.which("tesseract"), "Tesseract no está instalado")
     def test_ocr_real_solo_portada(self):

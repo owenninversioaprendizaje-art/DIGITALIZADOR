@@ -5,12 +5,16 @@
 Aplicación de escritorio en Python 3.12 con Tkinter. Un trabajador vigila las entradas y administra la cola persistente en SQLite. PyMuPDF lee y rasteriza la primera página. Tesseract hace OCR local en español (`spa`) cuando falta texto suficiente. openpyxl actualiza la bitácora .xlsx mediante reemplazo del archivo.
 
 - `digitalizador/__main__.py` resuelve parámetros y comprueba que las carpetas de PDF y la ruta de la bitácora estén separadas.
-- `digitalizador/flujo.py` recibe PDF, calcula SHA-256 para detectar copias idénticas y administra archivo, revisión y reintentos.
+- `digitalizador/flujo.py` recibe PDF, calcula SHA-256 para verificar la integridad y administra archivo, revisión y reintentos. Cada ingreso tiene un identificador propio. La detección de posibles duplicados compara los datos normalizados de portada y los campos adicionales.
 - `digitalizador/extraccion.py` valida código, nombre, clase y fecha. Las lecturas incompletas, discordantes o de baja confianza pasan a revisión.
 - `digitalizador/bitacora.py` escribe número y nombre con una fila por código, conservando los ceros iniciales.
 - `digitalizador/interfaz.py` contiene la bandeja, el editor y la comunicación con el trabajador.
 
-El flujo persiste estados de recibido, revisión, archivado pendiente, Excel pendiente, completado y retirado. El original permanece en la entrada. Al archivar se conserva una copia íntegra del PDF. La huella SHA-256 evita que un original existente se archive dos veces. La bitácora permanece fuera del árbol de expedientes y se actualiza después de guardar el PDF.
+El flujo persiste estados de recibido, revisión, archivado pendiente, Excel pendiente, completado y retirado. El original permanece en la entrada. Al archivar se conserva una copia íntegra del PDF. Las entradas vistas guardan ruta, firma y huella para evitar volver a importar el mismo archivo al reiniciar. Un PDF nuevo con los mismos datos pasa a revisión. Una observación diferente permite confirmar su archivo. Al eliminar de revisión se borra la copia de trabajo y se conserva el registro de retiro.
+
+El destino compartido contiene `.digitalizador-indice`, con una marca por combinación de datos y observación. La marca guarda el identificador, la observación y la ruta del PDF. La creación de directorios de reserva evita que dos estaciones asignen la misma combinación al mismo tiempo. El historial local previo se incorpora al índice la primera vez que se usa ese destino. La bitácora utiliza una reserva temporal en el destino para coordinar las escrituras entre estaciones. Los archivos PDF también se reservan antes de publicarse para evitar sobrescrituras.
+
+Si una estación se apaga durante una reserva pueden quedar directorios de bloqueo o marcas incompletas. Antes de retirarlos, compruebe que todas las estaciones estén detenidas y verifique el PDF, el historial local y la ruta indicada en la marca. Respalde el índice con los expedientes. El índice de registros archivados se conserva aunque se cambie la computadora.
 
 ## Rutas y parámetros
 
@@ -33,7 +37,7 @@ Al abrir el ejecutable, `datos` se crea junto a `Digitalizador.exe`. En modo có
   --excel "D:\Control\Bitacora.xlsx"
 ```
 
-Use una sola instancia escritora para el archivo y la bitácora. Mantenga la carpeta de control en almacenamiento local. Para usar un Excel existente, pruebe con una copia y confirme los encabezados en la primera fila. Se aceptan, por ejemplo, «Código de afiliado» y «Nombre y apellidos».
+Use una instancia por computadora y una carpeta de control local por estación. Para compartir el destino, todas las estaciones deben tener acceso a la misma carpeta y permitir la creación y eliminación de directorios de reserva. Para usar un Excel existente, pruebe con una copia y confirme los encabezados en la primera fila. Se aceptan, por ejemplo, «Código de afiliado» y «Nombre y apellidos».
 
 ## Generar el ejecutable de Windows
 

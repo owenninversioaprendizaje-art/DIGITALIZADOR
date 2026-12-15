@@ -14,6 +14,53 @@ from tests.test_flujo import PORTADA, crear_pdf
 
 @unittest.skipUnless(sys.platform == "win32", "Prueba gráfica en Windows")
 class RevisionInterfazTests(unittest.TestCase):
+    def test_observacion_y_eliminar_desde_bandeja(self):
+        with tempfile.TemporaryDirectory() as temporal:
+            raiz = Path(temporal)
+            entrada = raiz / "entrada"
+            entrada.mkdir()
+            for nombre in ("a.pdf", "b.pdf", "c.pdf"):
+                crear_pdf(entrada / nombre)
+            config = Configuracion(raiz, (entrada,), raiz / "expedientes", raiz / "bitacora.xlsx", espera=0)
+            root = tk.Tk()
+            errores = []
+            with patch("digitalizador.interfaz.messagebox.showerror", side_effect=lambda t, m, **_: errores.append(m)), \
+                 patch("digitalizador.interfaz.messagebox.askyesno", return_value=True):
+                ventana = Ventana(root, config)
+
+                def esperar(condicion):
+                    limite = monotonic() + 20
+                    while monotonic() < limite:
+                        root.update()
+                        if errores:
+                            self.fail(errores[0])
+                        if condicion():
+                            return
+                        sleep(0.05)
+                    self.fail("La ventana no llegó al estado esperado.")
+
+                try:
+                    esperar(lambda: sum(f["estado"] == "revision" for f in ventana.filas.values()) == 2)
+                    if ventana.alerta and ventana.alerta.winfo_exists():
+                        ventana.alerta.destroy()
+                    pendientes = [f["id"] for f in ventana.filas.values() if f["estado"] == "revision"]
+                    ventana.filtrar("Requiere revisión")
+                    ventana.lista.selection_set(pendientes[0])
+                    ventana.revisar()
+                    ventana.nota.set("Contrato firmado")
+                    ventana.guardar_boton.invoke()
+                    esperar(lambda: ventana.filas[pendientes[0]]["estado"] == "completado")
+                    self.assertEqual(ventana.filas[pendientes[0]]["nota"], "Contrato firmado")
+                    ventana.lista.selection_set(pendientes[1])
+                    root.update()
+                    ventana.retirar_boton.invoke()
+                    esperar(lambda: ventana.filas[pendientes[1]]["estado"] == "descartado")
+                    self.assertEqual(len(list(entrada.glob("*.pdf"))), 3)
+                finally:
+                    ventana.detener.set()
+                    ventana.trabajador.join(timeout=5)
+                    root.destroy()
+
     def test_boton_confirma_nombre_corto_y_sale_de_revision(self):
         with tempfile.TemporaryDirectory() as temporal:
             raiz = Path(temporal)

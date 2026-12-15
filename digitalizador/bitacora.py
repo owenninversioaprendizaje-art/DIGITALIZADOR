@@ -16,6 +16,19 @@ def firma(ruta: Path) -> tuple[int, ...] | None:
 
 
 def registrar(ruta: Path, hoja: str | None, datos: Datos) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    bloqueo = ruta.with_name("." + ruta.name + ".digitalizador-lock")
+    try:
+        bloqueo.mkdir()
+    except FileExistsError:
+        raise PermissionError("Otra estación está actualizando la bitácora.") from None
+    try:
+        escribir_registro(ruta, hoja, datos)
+    finally:
+        bloqueo.rmdir()
+
+
+def escribir_registro(ruta: Path, hoja: str | None, datos: Datos) -> None:
     bloqueo = ruta.with_name("~$" + ruta.name)
     if bloqueo.exists():
         raise PermissionError("La bitácora está abierta en Excel.")

@@ -23,7 +23,9 @@ ESTADOS = {
 
 def procesar(config, ordenes, eventos, detener, diagnostico):
     try:
-        flujo = Flujo(config)
+        flujo = Flujo(config, notificar=lambda id_pdf: eventos.put(("revision_nueva", dict(
+            flujo.db.execute("SELECT * FROM registros WHERE id=?", (id_pdf,)).fetchone()
+        ))))
     except Exception as error:
         eventos.put(("inicio", str(error)))
         return
@@ -38,7 +40,7 @@ def procesar(config, ordenes, eventos, detener, diagnostico):
                 accion, id_pdf, datos = ordenes.get_nowait()
                 try:
                     if accion == "guardar":
-                        flujo.corregir(id_pdf, datos)
+                        flujo.corregir(id_pdf, *datos)
                         eventos.put(("guardado", id_pdf))
                     elif accion == "palabras":
                         flujo.configurar_palabras(datos)
@@ -50,13 +52,13 @@ def procesar(config, ordenes, eventos, detener, diagnostico):
                         flujo.releer(id_pdf)
                         eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
                         eventos.put(("releido", None))
-                    else:
+                    elif accion == "retirar":
                         flujo.descartar(id_pdf)
                 except (OSError, ValueError) as error:
                     evento = f"error_{accion}" if accion in ("palabras", "rutas") else "error"
                     eventos.put((evento, str(error)))
             try:
-                flujo.tick()
+                flujo.tick(interrumpir=lambda: not ordenes.empty() or detener.is_set())
                 eventos.put(("pantalla", (flujo.registros(), flujo.aviso)))
             except Exception as error:
                 eventos.put(("estado", f"Procesamiento interrumpido. {error}"))
@@ -151,7 +153,7 @@ class Ventana:
         self.releer_boton.pack(side="left", padx=(8, 0))
         self.pdf_boton = ttk.Button(acciones, text="Abrir PDF", command=self.abrir_seleccion, state="disabled")
         self.pdf_boton.pack(side="left", padx=8)
-        self.retirar_boton = ttk.Button(acciones, text="Retirar de revisión", command=self.retirar, state="disabled")
+        self.retirar_boton = ttk.Button(acciones, text="Eliminar de revisión", command=self.retirar, state="disabled")
         self.retirar_boton.pack(side="right")
         ttk.Label(panel, textvariable=self.detalle, wraplength=750).pack(anchor="w")
         ttk.Separator(panel).pack(fill="x", pady=7)
@@ -227,13 +229,14 @@ class Ventana:
         self.revisar_boton.configure(state=modo)
         self.releer_boton.configure(state=modo)
         self.retirar_boton.configure(state=modo)
-        self.pdf_boton.configure(state="normal" if fila else "disabled")
+        self.pdf_boton.configure(state="normal" if fila and fila["estado"] != "descartado" else "disabled")
         adicionales = adicionales_sin_cuenta(fila) if fila else {}
         if fila and (cuenta := datos_expediente(fila).cuenta):
             adicionales = {"Tipo de cuenta": CUENTAS.get(cuenta, cuenta), **adicionales}
         datos = "  ·  ".join(f"{campo}: {valor}" for campo, valor in adicionales.items())
         aviso = fila["observacion"] if fila else "Seleccione un expediente para ver sus datos."
-        self.detalle.set("\n".join(filter(None, (aviso, datos))))
+        nota = f"Observaciones del operador: {fila['nota']}" if fila and fila.get("nota") else ""
+        self.detalle.set("\n".join(filter(None, (aviso, nota, datos))))
 
     def ruta(self, fila):
         return Path(fila["destino"]) if fila["destino"] else self.config.raiz / "revision" / (fila["id"] + ".pdf")
@@ -265,7 +268,7 @@ class Ventana:
 
     def retirar(self):
         fila = self.seleccion()
-        if fila and messagebox.askyesno("Retirar de revisión", "¿Retirar el registro? El PDF queda disponible en Retirado.",
+        if fila and messagebox.askyesno("Eliminar de revisión", "¿Eliminar la copia de revisión? El PDF original se conservará en la entrada.",
                                        parent=self.root):
             self.ordenes.put(("retirar", fila["id"], None))
 
@@ -302,13 +305,17 @@ class Ventana:
                 ttk.Combobox(form, textvariable=variable, values=list(opciones.values()), state="readonly").pack(fill="x", pady=(0, 5))
             else:
                 ttk.Entry(form, textvariable=variable, width=38).pack(fill="x", pady=(0, 5))
+        ttk.Label(form, text="Observaciones del operador").pack(anchor="w")
+        nota = self.nota = tk.StringVar(value=fila.get("nota", ""))
+        ttk.Entry(form, textvariable=nota, width=38).pack(fill="x", pady=(0, 5))
+        ttk.Label(form, text="Describa el documento si coincide con otro registro.", wraplength=310).pack(anchor="w")
         ttk.Button(form, text="Abrir PDF completo", command=lambda: self.abrir(self.ruta(fila))).pack(anchor="w", pady=6)
         self.id_edicion = fila["id"]
 
         def guardar():
             self.guardar_boton.configure(state="disabled")
             datos = Datos(**{campo: variable.get() for campo, variable in variables.items()})
-            self.ordenes.put(("guardar", fila["id"], datos))
+            self.ordenes.put(("guardar", fila["id"], (datos, nota.get())))
 
         adicionales = adicionales_sin_cuenta(fila)
         if adicionales:
@@ -354,6 +361,13 @@ class Ventana:
                     self.config_palabras.destroy()
                     messagebox.showinfo("Palabras clave", "Cambios guardados. Use Volver a leer para un PDF en revisión.",
                                         parent=self.root)
+            elif evento == "revision_nueva":
+                id_pdf = datos["id"]
+                self.filas[id_pdf] = datos
+                self.refrescar()
+                if id_pdf not in self.notificados:
+                    self.notificados.add(id_pdf)
+                    self.alertar(1)
             elif evento == "diagnostico_entradas":
                 self.entradas_diagnostico = datos
             elif evento == "rutas":

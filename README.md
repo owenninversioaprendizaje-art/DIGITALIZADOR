@@ -22,7 +22,7 @@ La carpeta del afiliado se llama `Número - Nombre completo`. Siempre contiene `
 ## Descargar para Windows
 
 - [Instalar-Digitalizador.exe](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases/latest/download/Instalar-Digitalizador.exe)
-- [Cinco PDF de prueba](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases/latest/download/Ejemplos-Digitalizador.zip)
+- [PDF de prueba](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases/latest/download/Ejemplos-Digitalizador.zip)
 
 Cada cambio publicado en `main` genera una descarga permanente en [Releases](https://github.com/owenninversioaprendizaje-art/DIGITALIZADOR/releases) si el instalador pasa la prueba de Windows.
 
@@ -32,7 +32,7 @@ Ejecute `Instalar-Digitalizador.exe` para instalar la aplicación con el OCR en 
 
 En **Configurar rutas**, agrega las carpetas de entrada y selecciona el destino. En el destino se crean las carpetas de los afiliados y `bitacora.xlsx` cuando se registra el primer expediente. El programa recuerda estas rutas al reiniciar.
 
-Copia los cinco PDF de `ejemplos/` a la carpeta de entrada para probar. La aplicación conserva los PDF en la entrada. Un nombre de dos palabras, una acción ausente o una cuenta sin clasificar requieren confirmación. Los cinco ejemplos incluyen situaciones para practicar la revisión.
+Copia los PDF de `ejemplos/` a la carpeta de entrada para probar. La aplicación conserva los PDF en la entrada. Un nombre de dos palabras, una acción ausente o una cuenta sin clasificar requieren confirmación. Los registros con datos coincidentes pasan a revisión. Escribe una observación que identifique el documento para archivarlo. Puedes eliminar de revisión la copia de trabajo de un PDF incorrecto.
 
 ## Ejecutar desde el código
 
